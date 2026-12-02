@@ -1,0 +1,68 @@
+{
+  "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
+  "title": "Gin Rummy",
+  "description": "Play Gin Rummy against the CPU: build sets and runs, knock with low deadwood or go Gin for the bonus. Free card game in your browser.",
+  "about": "Gin Rummy is the classic two-player card game, played here against a CPU opponent on a green felt table. Each player holds ten cards. On your turn you draw one card, either the unknown top of the stock or the face-up card on the discard pile, and then discard one.\n\nThe aim is to arrange your hand into melds: sets of three or four cards of the same rank, and runs of three or more cards in sequence in the same suit. Cards that are not in a meld are deadwood, counted at face value with picture cards worth ten. Your hand is sorted automatically, with melds underlined in gold, and the deadwood count is always shown.\n\nWhen your deadwood is ten or less you can knock to end the hand. With no deadwood at all you go Gin for a 25-point bonus. Watch out: if the CPU has less deadwood after laying off its cards on your melds, it undercuts you. Play to 50, 100 or 150 points.",
+  "howToPlay": "Draw from the stock or the discard pile, then tap a card to discard it. Make sets and runs to reduce your deadwood. When your deadwood is 10 or less, press Knock and choose your discard to end the hand; with zero deadwood you go Gin.",
+  "controls": [
+    {
+      "input": "Tap stock or discard",
+      "action": "Draw a card"
+    },
+    {
+      "input": "Tap a card in hand",
+      "action": "Discard it"
+    },
+    {
+      "input": "Knock button / K",
+      "action": "Knock with the next discard"
+    },
+    {
+      "input": "S / D",
+      "action": "Draw from stock or discard pile"
+    },
+    {
+      "input": "Esc / P",
+      "action": "Pause"
+    }
+  ],
+  "tips": [
+    "Get rid of high cards early: a King in deadwood costs ten points.",
+    "Taking the discard tells the CPU what you are collecting.",
+    "Knocking early is often better than waiting for Gin.",
+    "Watch which cards the CPU picks up to guess its melds."
+  ],
+  "faq": [
+    {
+      "question": "Is Gin Rummy free to play?",
+      "answer": "Yes. Gin Rummy is free and runs in your browser, with no download or account."
+    },
+    {
+      "question": "What is an undercut?",
+      "answer": "If the defending player's deadwood, after laying off cards on the knocker's melds, is equal to or lower than the knocker's, the defender wins the hand and earns a 25-point bonus."
+    },
+    {
+      "question": "Are aces high or low?",
+      "answer": "Aces are low: they count one point and can only start a run, as in A-2-3."
+    }
+  ],
+  "category": "Card",
+  "tags": [
+    "gin rummy",
+    "rummy",
+    "cards",
+    "classic",
+    "vs cpu"
+  ],
+  "author": "PewPlay",
+  "playMode": "SinglePlayer",
+  "orientation": "any",
+  "cover": "cover.jpg",
+  "screenshots": [
+    "screenshots/1.jpg",
+    "screenshots/2.jpg",
+    "screenshots/3.jpg"
+  ],
+  "added": "2026-12-01",
+  "draft": false
+}

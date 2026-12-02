@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Gin Rummy</title>
+  <link rel="stylesheet" href="style.css">
+  <style>:root { --bg: #123a2a; --accent: #e8b64a; }</style>
+</head>
+<body>
+  <main id="game-container">
+    <canvas id="game" aria-label="Gin Rummy game area"></canvas>
+
+    <div class="topbar">
+      <button id="pause-btn" class="icon-btn" type="button" aria-label="Pause"></button>
+      <button id="mute-btn" class="icon-btn" type="button" aria-label="Mute"></button>
+    </div>
+
+    <!-- Menu / pausa / fine partita -->
+    <div id="overlay" class="overlay">
+      <div class="overlay-content">
+        <h1 id="overlay-title"></h1>
+        <p id="overlay-text"></p>
+        <div id="overlay-choices"></div>
+        <div id="overlay-buttons"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Percorsi SEMPRE relativi: il gioco viene pubblicato in /<nome-repo>/play/ -->
+  <script>window.PP_INFO = {"howToPlay": "Draw from the stock or the discard pile, then tap a card to discard it. Make sets and runs to reduce your deadwood. When your deadwood is 10 or less, press Knock and choose your discard to end the hand; with zero deadwood you go Gin.", "controls": [{"input": "Tap stock or discard", "action": "Draw a card"}, {"input": "Tap a card in hand", "action": "Discard it"}, {"input": "Knock button / K", "action": "Knock with the next discard"}, {"input": "S / D", "action": "Draw from stock or discard pile"}, {"input": "Esc / P", "action": "Pause"}], "tips": ["Get rid of high cards early: a King in deadwood costs ten points.", "Taking the discard tells the CPU what you are collecting.", "Knocking early is often better than waiting for Gin.", "Watch which cards the CPU picks up to guess its melds."]};</script>
+  <script src="kit.js"></script>
+  <script src="art.js"></script>
+  <script src="cards.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
