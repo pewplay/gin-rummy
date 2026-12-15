@@ -1,303 +1,991 @@
-// ================================================================
-//  GIN RUMMY — PewPlay
-//  @bg #123a2a
-//  @accent #e8b64a
-//  @files art.js cards.js
-//  Gin Rummy contro la CPU: pesca dal mazzo o dagli scarti, forma
-//  combinazioni (tris/poker e scale dello stesso seme), bussa con
-//  10 punti o meno di carte spaiate, oppure fai Gin. Partita a 100.
-// ================================================================
+/* Gin Rummy by PewPlay — original PewPlay game, revised.
+   Rules, card art (cards.js), targets (50/100/150) and the computer
+   player (Easy/Normal/Sharp) are kept from the original: ten cards
+   each, draw from the stock or the discard pile then discard, melds
+   are sets of 3-4 of a rank and runs of 3+ in a suit (aces low),
+   knock with deadwood 10 or less, Gin (no deadwood) scores the
+   defender's deadwood + 25 with no laying off, an undercut scores
+   the difference + 25, the defender lays off on the knocker's melds,
+   a hand with two cards left in the stock is drawn, the dealer
+   alternates and the non-dealer plays first, and the card just
+   picked up from the discard pile cannot be discarded straight back.
+   Shell rebuilt on the common PewPlay UI: vs Computer, 2 players on
+   one device (pass-the-device, hands hidden) and Online (common
+   lobby, host arbitrates). Gin Rummy is turn-based, so there is no
+   pewplay-net.js / latency rule 4a and no lag-test: the host holds
+   the stock and both hands, the guest sends only intentions (draw
+   from here / discard this card, knocking or not) and the host
+   broadcasts the table with the guest's own hand and the rival's
+   card count only — the host's hand and the stock order are never
+   sent to the guest until the hand ends and both hands are shown. */
 (function () {
   'use strict';
-  const { clamp, sfx, store, lerp, rand } = PP;
-  const A = PP.art, C = window.Cards;
-  const GAME_ID = 'gin-rummy';
-  const FELT = '#1e5a40', BACK = '#1d3f8a';
-  const TARGETS = [50, 100, 150];
-  const LEVELS = ['Easy', 'Normal', 'Sharp'];
+  var C = window.Cards;
+  var GAME_ID = 'gin-rummy';
+  var SUITS = ['Spades', 'Hearts', 'Diamonds', 'Clubs'];
+  var RANKS = ['', 'Ace', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'Jack', 'Queen', 'King'];
+  var TARGETS = [50, 100, 150];
+  var LEVELS = ['Easy', 'Normal', 'Sharp'];
+  var MARKS = ['●', '■'];   // shape per player, besides colour
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function cardName(c) { return RANKS[c.r] + ' of ' + SUITS[c.s]; }
+  function sameCard(a, b) { return a && b && a.r === b.r && a.s === b.s; }
+  /* old save keys/formats kept: gin-rummy:target, :level, :played,
+     :wins, :muted (JSON). */
+  function store(k, v) {
+    try {
+      if (v === undefined) {
+        var raw = localStorage.getItem(GAME_ID + ':' + k);
+        return raw === null ? null : JSON.parse(raw);
+      }
+      localStorage.setItem(GAME_ID + ':' + k, JSON.stringify(v));
+    } catch (e) { return null; }
+  }
+  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  let target = 1, level = 1, frozen = false, auto = false;
-  let G = null, geo = {}, BTN = [], handRects = [];
+  /* ---------- sound (WebAudio, from code) ---------- */
+  var muted = store('muted') === true;
+  var AC = null;
+  function audio() {
+    if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { AC = null; } }
+    if (AC && AC.state === 'suspended') AC.resume();
+    return AC;
+  }
+  function tone(freq, dur, type, vol, slide) {
+    if (muted) return;
+    var ac = audio(); if (!ac) return;
+    var o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+    o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, slide), t + dur);
+    g.gain.setValueAtTime(vol || 0.05, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + dur);
+  }
+  function noise(dur, vol, freq) {
+    if (muted) return;
+    var ac = audio(); if (!ac) return;
+    var n = Math.floor(ac.sampleRate * dur), buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
+    for (var i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    var src = ac.createBufferSource(); src.buffer = buf;
+    var f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq || 2000;
+    var g = ac.createGain(); g.gain.value = vol || 0.05;
+    src.connect(f); f.connect(g); g.connect(ac.destination); src.start();
+  }
+  function sClick() { tone(660, 0.07, 'triangle', 0.04); }
+  function sCard() { noise(0.08, 0.05, 2000); tone(520, 0.07, 'triangle', 0.07); }
+  function sDraw() { noise(0.08, 0.04, 1600); tone(320, 0.05, 'triangle', 0.05); }
+  function sKnock() { tone(180, 0.09, 'square', 0.09); setTimeout(function () { tone(180, 0.09, 'square', 0.09); }, 130); }
+  function sBad() { tone(170, 0.08, 'square', 0.04); }
+  function sWin() { [392, 523, 659, 784, 1046].forEach(function (f, i) { setTimeout(function () { tone(f, 0.2, 'triangle', 0.07); }, i * 110); }); }
+  function sLose() { tone(330, 0.28, 'triangle', 0.06, 196); }
 
-  const val = c => Math.min(10, c.r);
-  const key = c => c.s * 13 + c.r;
-  // ── COMBINAZIONI ────────────────────────────────
+  /* ---------- melds and deadwood (original solver) ---------- */
+  function val(c) { return Math.min(10, c.r); }
+  function ckey(c) { return c.s * 13 + c.r; }
   function allMelds(hand) {
-    const out = [];
-    for (let r = 1; r <= 13; r++) { const same = hand.filter(c => c.r === r); if (same.length >= 3) { out.push(same.slice()); if (same.length === 4) for (let k = 0; k < 4; k++) out.push(same.filter((_, i) => i !== k)); } }
-    for (let s = 0; s < 4; s++) {
-      const cs = hand.filter(c => c.s === s).sort((a, b) => a.r - b.r);
-      for (let i = 0; i < cs.length; i++) { const run = [cs[i]]; for (let j = i + 1; j < cs.length && cs[j].r === run[run.length - 1].r + 1; j++) { run.push(cs[j]); if (run.length >= 3) out.push(run.slice()); } }
+    var out = [], r, s, i, j, k;
+    for (r = 1; r <= 13; r++) {
+      var same = hand.filter(function (c) { return c.r === r; });
+      if (same.length >= 3) {
+        out.push(same.slice());
+        if (same.length === 4) for (k = 0; k < 4; k++)
+          out.push(same.filter(function (_, x) { return x !== k; }));
+      }
     }
-    return out;
-  }
-  const memo = new Map();
-  function best(hand) {
-    const sig = hand.map(key).sort((a, b) => a - b).join(',');
-    const m0 = memo.get(sig);
-    if (m0) { const byKey = new Map(hand.map(c => [key(c), c])); return { dw: m0.dw, melds: m0.melds.map(m => m.map(k => byKey.get(k))), dead: m0.dead.map(k => byKey.get(k)) }; }
-    const r = bestRaw(hand);
-    if (memo.size > 5000) memo.clear();
-    memo.set(sig, { dw: r.dw, melds: r.melds.map(m => m.map(key)), dead: r.dead.map(key) });
-    return r;
-  }
-  function bestRaw(hand) {
-    // ricerca della disposizione con meno punti spaiati
-    const melds = allMelds(hand);
-    let bestDw = Infinity, bestSet = [];
-    const rec = (i, used, chosen) => {
-      if (i === melds.length) { const dw = hand.filter(c => !used.has(c)).reduce((s, c) => s + val(c), 0); if (dw < bestDw) { bestDw = dw; bestSet = chosen.slice(); } return; }
-      const m = melds[i];
-      if (m.every(c => !used.has(c))) { m.forEach(c => used.add(c)); chosen.push(m); rec(i + 1, used, chosen); chosen.pop(); m.forEach(c => used.delete(c)); }
-      rec(i + 1, used, chosen);
-    };
-    rec(0, new Set(), []);
-    const inM = new Set(bestSet.flat());
-    return { dw: bestDw, melds: bestSet, dead: hand.filter(c => !inM.has(c)).sort((a, b) => a.r - b.r || a.s - b.s) };
-  }
-  function bestDiscard(hand) { let b = null; for (const c of hand) { const r = best(hand.filter(x => x !== c)); if (!b || r.dw < b.dw || (r.dw === b.dw && val(c) > val(b.c))) b = { c, dw: r.dw }; } return b; }
-
-  // ── PARTITA ─────────────────────────────────────
-  function deck() { const d = []; for (let s = 0; s < 4; s++) for (let r = 1; r <= 13; r++) d.push({ r, s }); return PP.shuffle(d); }
-  function newHand() {
-    const d = deck();
-    G.hands = [d.splice(0, 10), d.splice(0, 10)]; G.stock = d; G.discard = [G.stock.pop()];
-    G.turn = G.dealer === 0 ? 1 : 0; G.phase = 'draw'; G.knockMode = false; G.end = null; G.cpuT = 1.2; G.firstTurn = true;
-    G.dealer = 1 - G.dealer; sortHand();
-  }
-  function newGame() { G = { score: [0, 0], hands: [[], []], stock: [], discard: [], dealer: 1, handsPlayed: 0, wins: [0, 0], msg: '', msgT: 0 }; newHand(); }
-  function prep() { newGame(); }
-  function start() { prep(); store.set('played', store.get('played', 0) + 1); }
-  function say(t, c = '#fff', d = 1.5) { G.msg = t; G.msgT = d; G.msgCol = c; }
-  function sortHand() {
-    // mano del giocatore ordinata per combinazioni e poi carte spaiate
-    const h = G.hands[0], b = best(h);
-    G.hands[0] = b.melds.flatMap(m => m.slice().sort((x, y) => x.r - y.r)).concat(b.dead);
-    G.meldCount = b.melds.map(m => m.length);
-  }
-  function drawFrom(who, src) {
-    if (src === 'stock' && !G.stock.length) return;
-    const c = src === 'stock' ? G.stock.pop() : G.discard.pop();
-    G.hands[who].push(c); G.phase = 'discard'; G.drawnFrom = src; G.drawn = c;
-    sfx.noise(0.05, 0.06, 2400);
-    G.anim = { c, from: src === 'stock' ? geo.stock : geo.disc, to: who, t: 0, open: src !== 'stock' || who === 0 };
-    if (who === 0) sortHand();
-  }
-  function discard(who, c, knock) {
-    const h = G.hands[who]; h.splice(h.indexOf(c), 1);
-    if (knock) { G.discard.push(c); return doKnock(who); }
-    G.discard.push(c); G.phase = 'draw'; G.turn = 1 - who; G.cpuT = 1.1; G.firstTurn = false;
-    sfx.noise(0.05, 0.05, 1800);
-    G.anim = { c, from: who === 0 ? null : geo.cpuHand, toDisc: true, t: 0, open: true };
-    if (who === 0) sortHand();
-    if (G.stock.length <= 2) { G.end = { draw: true }; G.phase = 'end'; say('No cards left: hand is a draw', '#ffe0a0', 2); }
-  }
-  function doKnock(who) {
-    const opp = 1 - who, k = best(G.hands[who]), d = best(G.hands[opp]);
-    const gin = k.dw === 0;
-    // il difensore attacca le sue carte spaiate alle combinazioni di chi bussa (non dopo un Gin)
-    let dead = d.dead.slice(), laid = [];
-    if (!gin) {
-      const melds = k.melds.map(m => m.slice());
-      let changed = true;
-      while (changed) {
-        changed = false;
-        for (const c of dead) for (const m of melds) {
-          const isSet = m.every(x => x.r === m[0].r);
-          const fits = isSet ? c.r === m[0].r : c.s === m[0].s && (c.r === Math.min(...m.map(x => x.r)) - 1 || c.r === Math.max(...m.map(x => x.r)) + 1);
-          if (fits) { m.push(c); laid.push(c); dead = dead.filter(x => x !== c); changed = true; break; }
+    for (s = 0; s < 4; s++) {
+      var cs = hand.filter(function (c) { return c.s === s; })
+        .sort(function (a, b) { return a.r - b.r; });
+      for (i = 0; i < cs.length; i++) {
+        var run = [cs[i]];
+        for (j = i + 1; j < cs.length && cs[j].r === run[run.length - 1].r + 1; j++) {
+          run.push(cs[j]);
+          if (run.length >= 3) out.push(run.slice());
         }
       }
     }
-    const ddw = dead.reduce((s, c) => s + val(c), 0);
-    let winner, pts, kind;
-    if (gin) { winner = who; pts = ddw + 25; kind = 'Gin'; }
+    return out;
+  }
+  var memo = new Map();
+  function best(hand) {
+    var sig = hand.map(ckey).sort(function (a, b) { return a - b; }).join(',');
+    var m0 = memo.get(sig);
+    if (m0) {
+      var byKey = new Map(hand.map(function (c) { return [ckey(c), c]; }));
+      return {
+        dw: m0.dw,
+        melds: m0.melds.map(function (m) { return m.map(function (k) { return byKey.get(k); }); }),
+        dead: m0.dead.map(function (k) { return byKey.get(k); })
+      };
+    }
+    var r = bestRaw(hand);
+    if (memo.size > 5000) memo.clear();
+    memo.set(sig, {
+      dw: r.dw,
+      melds: r.melds.map(function (m) { return m.map(ckey); }),
+      dead: r.dead.map(ckey)
+    });
+    return r;
+  }
+  function bestRaw(hand) {
+    var melds = allMelds(hand), bestDw = Infinity, bestSet = [];
+    (function rec(i, used, chosen) {
+      if (i === melds.length) {
+        var dw = hand.filter(function (c) { return !used.has(c); })
+          .reduce(function (sum, c) { return sum + val(c); }, 0);
+        if (dw < bestDw) { bestDw = dw; bestSet = chosen.slice(); }
+        return;
+      }
+      var m = melds[i];
+      if (m.every(function (c) { return !used.has(c); })) {
+        m.forEach(function (c) { used.add(c); });
+        chosen.push(m); rec(i + 1, used, chosen); chosen.pop();
+        m.forEach(function (c) { used.delete(c); });
+      }
+      rec(i + 1, used, chosen);
+    })(0, new Set(), []);
+    var inM = new Set();
+    bestSet.forEach(function (m) { m.forEach(function (c) { inM.add(c); }); });
+    return {
+      dw: bestDw, melds: bestSet,
+      dead: hand.filter(function (c) { return !inM.has(c); })
+        .sort(function (a, b) { return (a.r - b.r) || (a.s - b.s); })
+    };
+  }
+  function bestDiscard(hand) {
+    var b = null;
+    hand.forEach(function (c) {
+      var r = best(hand.filter(function (x) { return x !== c; }));
+      if (!b || r.dw < b.dw || (r.dw === b.dw && val(c) > val(b.c))) b = { c: c, dw: r.dw };
+    });
+    return b;
+  }
+  /* hand laid out as melds (gold) then deadwood, as the original */
+  function layoutHand(hand) {
+    var b = best(hand), cards = [], meldSizes = [];
+    b.melds.forEach(function (m) {
+      var sorted = m.slice().sort(function (x, y) { return (x.r - y.r) || (x.s - y.s); });
+      meldSizes.push(sorted.length);
+      sorted.forEach(function (c) { cards.push(c); });
+    });
+    b.dead.forEach(function (c) { cards.push(c); });
+    return { cards: cards, meldSizes: meldSizes, dw: b.dw, dead: b.dead, melds: b.melds };
+  }
+
+  /* ---------- DOM ---------- */
+  function $(id) { return document.getElementById(id); }
+  var startEl = $('start'), stageEl = $('stage'), hudEl = $('hud');
+  var overlayEl = $('overlay'), passEl = $('pass');
+  var resultEl = $('result'), hintEl = $('hint'), recordEl = $('record');
+  var hudTurn = $('hud-turn'), hudScore = $('hud-score'), hudDead = $('hud-dead');
+  var opponentsEl = $('opponents'), handEl = $('hand'), handLabel = $('hand-label');
+  var stockEl = $('stock'), pileEl = $('pile'), deadBox = $('dead-box'), knockBtn = $('btn-knock');
+
+  /* ---------- state ---------- */
+  var mode = 'cpu';                 // cpu | duo | online
+  var targetIdx = clamp(store('target') === null ? 1 : store('target'), 0, 2);
+  var level = clamp(store('level') === null ? 1 : store('level'), 0, 2);
+  var playing = false, paused = false, panelOpen = false, passOpen = false, counted = false;
+  var viewer = 0, sessionDealer = 1, knockMode = false;
+  var room = null, mySlot = 0;
+  var stateSeq = 0, appliedSeq = 0, localLock = false;
+  var againMe = false, againPeer = false;
+  var lastPeerSeen = 0, lastPeerBeat = 0, beatTimer = 0, waitingShown = false, hiddenSince = 0;
+  var timers = [];
+  function after(sec, fn) { timers.push({ t: sec, fn: fn }); }
+
+  var S = null;   // authoritative state (cpu / duo / online host)
+  var G = null;   // guest snapshot view (online guest)
+
+  function shuffle(a) {
+    for (var i = a.length - 1; i > 0; i--) {
+      var j = (Math.random() * (i + 1)) | 0, t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+  function names() {
+    if (mode === 'cpu') return ['You', 'CPU'];
+    if (mode === 'duo') return ['Player 1', 'Player 2'];
+    return mySlot === 0 ? ['You', 'Rival'] : ['Rival', 'You'];
+  }
+  function isYou(p) { return mode !== 'duo' && p === (mode === 'cpu' ? 0 : mySlot); }
+  function verb(p, third, second) { return isYou(p) ? second : third; }
+
+  function resetMatch(firstDealer) {
+    S = {
+      hands: [[], []], stock: [], discard: [], turn: 0, phase: 'draw',
+      scores: [0, 0], dealer: firstDealer, target: TARGETS[targetIdx],
+      handsPlayed: 0, handWins: [0, 0], roundNo: 0,
+      drawnFrom: null, drawnCard: null, end: null, last: null,
+      matchOver: false, matchWinner: -1
+    };
+    dealHand();
+  }
+  function dealHand() {
+    var deck = [];
+    for (var s = 0; s < 4; s++) for (var r = 1; r <= 13; r++) deck.push({ r: r, s: s });
+    shuffle(deck);
+    S.hands = [deck.splice(0, 10), deck.splice(0, 10)];
+    S.stock = deck;
+    S.discard = [S.stock.pop()];
+    S.turn = 1 - S.dealer;            // non-dealer plays first
+    S.phase = 'draw';
+    S.drawnFrom = null; S.drawnCard = null; S.end = null; S.last = null;
+    knockMode = false;
+  }
+
+  /* view model for drawing/HUD, whatever the mode */
+  function view() {
+    if (mode === 'online' && mySlot === 1) {
+      if (!G) return null;
+      return {
+        viewer: 1, hand: G.guestHand, counts: G.counts, stockN: G.stockN,
+        top: G.top, discardN: G.discardN, turn: G.turn, phase: G.phase,
+        scores: G.scores, dealer: G.dealer, target: G.target,
+        handsPlayed: G.handsPlayed, roundNo: G.roundNo,
+        drawnFrom: G.turn === 1 ? G.drawnFrom : null,
+        drawnCard: G.turn === 1 ? G.drawnCard : null,
+        end: G.end, last: G.last,
+        matchOver: G.matchOver, matchWinner: G.matchWinner
+      };
+    }
+    if (!S) return null;
+    return {
+      viewer: viewer, hand: S.hands[viewer],
+      counts: S.hands.map(function (h) { return h.length; }),
+      stockN: S.stock.length, top: S.discard[S.discard.length - 1],
+      discardN: S.discard.length, turn: S.turn, phase: S.phase,
+      scores: S.scores, dealer: S.dealer, target: S.target,
+      handsPlayed: S.handsPlayed, roundNo: S.roundNo,
+      drawnFrom: S.turn === viewer ? S.drawnFrom : null,
+      drawnCard: S.turn === viewer ? S.drawnCard : null,
+      end: S.end, last: S.last,
+      matchOver: S.matchOver, matchWinner: S.matchWinner
+    };
+  }
+  function myTurn() {
+    var v = view();
+    if (!playing || !v || v.phase === 'end' || panelOpen || passOpen || localLock) return false;
+    if (mode === 'duo') return v.turn === viewer;
+    if (mode === 'cpu') return v.turn === 0;
+    return v.turn === mySlot;
+  }
+  /* deadwood the viewer would have after their best legal discard */
+  function viewerDw(v) {
+    if (!v.hand.length) return 0;
+    if (v.hand.length !== 11) return best(v.hand).dw;
+    var dw = Infinity;
+    v.hand.forEach(function (c) {
+      if (v.drawnFrom === 'disc' && sameCard(c, v.drawnCard)) return;
+      dw = Math.min(dw, best(v.hand.filter(function (x) { return x !== c; })).dw);
+    });
+    return dw;
+  }
+
+  /* ---------- computer player (original logic) ---------- */
+  function cpuDraw() {
+    var h = S.hands[1];
+    var top = S.discard[S.discard.length - 1], now = best(h).dw;
+    var withTop = bestDiscard(h.concat(top));
+    var take = top && withTop.c !== top && withTop.dw < now - (level === 0 ? 4 : 1) &&
+      (level > 0 || Math.random() < 0.6);
+    applyDraw(1, take ? 'disc' : 'stock');
+  }
+  function cpuDiscard() {
+    var h = S.hands[1];
+    var legal = h.filter(function (x) {
+      return !(S.drawnFrom === 'disc' && sameCard(x, S.drawnCard));
+    });
+    var bd = null;
+    legal.forEach(function (x) {
+      var r = best(h.filter(function (y) { return y !== x; }));
+      if (!bd || r.dw < bd.dw || (r.dw === bd.dw && val(x) > val(bd.c))) bd = { c: x, dw: r.dw };
+    });
+    var c = bd.c;
+    if (level === 0 && Math.random() < 0.3) c = legal[(Math.random() * legal.length) | 0];
+    var afterDw = best(h.filter(function (x) { return x !== c; })).dw;
+    /* knock thresholds calibrated by simulation: waiting for a lower
+       deadwood loses hands, so Sharp knocks as soon as it can */
+    var knockAt = level === 2 ? 10 : level === 1 ? 7 : 6;
+    var knock = afterDw === 0 || (afterDw <= 10 && afterDw <= knockAt);
+    applyDiscard(1, c, knock);
+  }
+  function maybeCpu() {
+    if (mode !== 'cpu' || !playing || !S || S.phase === 'end' || S.turn !== 1) return;
+    after(reduced ? 0.35 : 0.85, function () {
+      if (mode !== 'cpu' || !playing || !S || S.phase === 'end' || S.turn !== 1) return;
+      if (S.phase === 'draw') {
+        cpuDraw();
+        after(reduced ? 0.35 : 0.8, function () {
+          if (mode === 'cpu' && playing && S && S.phase === 'discard' && S.turn === 1) cpuDiscard();
+        });
+      } else cpuDiscard();
+    });
+  }
+
+  /* ---------- authoritative actions ---------- */
+  function applyDraw(p, src) {
+    if (!S || S.phase !== 'draw' || S.turn !== p) return false;
+    if (src === 'stock' && !S.stock.length) return false;
+    if (src === 'disc' && !S.discard.length) return false;
+    var c = src === 'stock' ? S.stock.pop() : S.discard.pop();
+    S.hands[p].push(c);
+    S.phase = 'discard'; S.drawnFrom = src; S.drawnCard = c;
+    S.last = { kind: 'draw', p: p, src: src, card: src === 'disc' ? c : null };
+    sDraw();
+    afterAction(true);
+    return true;
+  }
+  function applyDiscard(p, card, knock) {
+    if (!S || S.phase !== 'discard' || S.turn !== p || !card) return false;
+    var idx = S.hands[p].findIndex(function (c) { return sameCard(c, card); });
+    if (idx < 0) return false;
+    var c = S.hands[p][idx];
+    if (S.drawnFrom === 'disc' && sameCard(c, S.drawnCard)) return false;
+    if (knock && best(S.hands[p].filter(function (x) { return x !== c; })).dw > 10) return false;
+    S.hands[p].splice(idx, 1);
+    S.discard.push(c);
+    S.drawnFrom = null; S.drawnCard = null;
+    if (knock) { doKnock(p, c); return true; }
+    sCard();
+    S.last = { kind: 'discard', p: p, card: c };
+    S.phase = 'draw'; S.turn = 1 - p;
+    if (S.stock.length <= 2) {   // original: hand is a draw
+      S.phase = 'end'; S.handsPlayed++;
+      S.end = { draw: true, reveal: [S.hands[0].slice(), S.hands[1].slice()] };
+      S.last = { kind: 'drawn-hand', p: p, card: c };
+      if (mode === 'online') broadcast();
+      render();
+      after(reduced ? 0.4 : 1.05, handOverPanel);
+      return true;
+    }
+    afterAction(false);
+    return true;
+  }
+  function doKnock(p, discarded) {
+    var opp = 1 - p, k = best(S.hands[p]), d = best(S.hands[opp]);
+    var gin = k.dw === 0;
+    var dead = d.dead.slice(), laid = [];
+    if (!gin) {   // defender lays off on the knocker's melds (not after Gin)
+      var melds = k.melds.map(function (m) { return m.slice(); });
+      var changed = true;
+      while (changed) {
+        changed = false;
+        for (var i = 0; i < dead.length; i++) {
+          var c = dead[i], done = false;
+          for (var j = 0; j < melds.length && !done; j++) {
+            var m = melds[j];
+            var isSet = m.every(function (x) { return x.r === m[0].r; });
+            var ranks = m.map(function (x) { return x.r; });
+            var fits = isSet ? c.r === m[0].r
+              : c.s === m[0].s && (c.r === Math.min.apply(null, ranks) - 1 ||
+                                   c.r === Math.max.apply(null, ranks) + 1);
+            if (fits) {
+              m.push(c); laid.push(c);
+              dead = dead.filter(function (x) { return x !== c; });
+              changed = true; done = true;
+            }
+          }
+          if (done) break;
+        }
+      }
+    }
+    var ddw = dead.reduce(function (sum, c) { return sum + val(c); }, 0);
+    var winner, pts, kind;
+    if (gin) { winner = p; pts = ddw + 25; kind = 'Gin'; }
     else if (ddw <= k.dw) { winner = opp; pts = k.dw - ddw + 25; kind = 'Undercut'; }
-    else { winner = who; pts = ddw - k.dw; kind = 'Knock'; }
-    G.score[winner] += pts; G.wins[winner]++; G.handsPlayed++;
-    G.end = { who, kind, winner, pts, k, d, laid, ddw }; G.phase = 'end';
-    winner === 0 ? sfx.win() : sfx.lose();
-    say(`${kind}! ${winner === 0 ? 'You' : 'CPU'} +${pts}`, winner === 0 ? '#ffe08a' : '#ffb0a0', 2.4);
+    else { winner = p; pts = ddw - k.dw; kind = 'Knock'; }
+    S.scores[winner] += pts;
+    S.handWins[winner]++; S.handsPlayed++;
+    S.phase = 'end';
+    S.end = {
+      draw: false, who: p, kind: kind, winner: winner, pts: pts,
+      kdw: k.dw, ddw: ddw, laid: laid, discarded: discarded,
+      reveal: [S.hands[0].slice(), S.hands[1].slice()]
+    };
+    S.last = { kind: 'knock', p: p, card: discarded, endKind: kind, winner: winner, pts: pts };
+    S.matchOver = S.scores[winner] >= S.target;
+    S.matchWinner = S.matchOver ? winner : -1;
+    sKnock();
+    if (mode === 'online') broadcast();
+    render();
+    after(reduced ? 0.4 : 1.15, handOverPanel);
+  }
+  function afterAction(stay) {
+    knockMode = false;
+    if (mode === 'online') broadcast();
+    render();
+    if (!S || S.phase === 'end') return;
+    if (mode === 'cpu') maybeCpu();
+    else if (mode === 'duo' && !stay && S.turn !== viewer) {
+      var p = S.turn;
+      after(reduced ? 0.15 : 0.6, function () {
+        if (playing && mode === 'duo' && S && S.phase !== 'end' && S.turn === p && p !== viewer)
+          passTo(p, lastText() + ' ' + names()[p] + ', your turn.');
+      });
+    }
   }
   function nextHand() {
-    if (G.score[0] >= TARGETS[target] || G.score[1] >= TARGETS[target]) return finish();
-    G.handsPlayed += G.end && G.end.draw ? 0 : 0; newHand();
-  }
-  function finish() {
-    G.over = true;
-    const won = G.score[0] > G.score[1];
-    if (won) store.set('wins', store.get('wins', 0) + 1);
-    // bonus partita: 100 + 20 per mano vinta (come nel punteggio tradizionale)
-    const bonus = won ? 100 + G.wins[0] * 20 : 0;
-    PP.game.overDelay = 200;
-    PP.result({ title: won ? 'You win the game!' : 'The CPU wins the game', score: `${G.score[0]}–${G.score[1]}`, label: 'final score', record: false, stats: [{ label: 'Hands won', value: `${G.wins[0]}/${G.handsPlayed}` }, { label: 'Game bonus', value: bonus }] });
+    if (!S || S.phase !== 'end' || S.matchOver) return;
+    S.dealer = 1 - S.dealer;
+    S.roundNo++;
+    dealHand();
+    hidePanel();
+    if (mode === 'online') broadcast();
+    render();
+    resultEl.textContent = 'Hand ' + (S.roundNo + 1) + ' — ' + names()[S.dealer] +
+      verb(S.dealer, ' deals', ' deal') + ', ' + names()[S.turn] +
+      verb(S.turn, ' plays first.', ' play first.');
+    if (mode === 'cpu') maybeCpu();
+    else if (mode === 'duo') passTo(S.turn, resultEl.textContent);
   }
 
-  // ── CPU ─────────────────────────────────────────
-  function cpuTurn() {
-    const h = G.hands[1];
-    if (G.phase === 'draw') {
-      const top = G.discard[G.discard.length - 1], now = best(h).dw;
-      const withTop = bestDiscard(h.concat(top));
-      const take = top && withTop.c !== top && withTop.dw < now - (level === 0 ? 4 : 1) && (level > 0 || Math.random() < 0.6);
-      drawFrom(1, take ? 'disc' : 'stock'); G.cpuT = 0.9; return;
+  /* ---------- text for the last action ---------- */
+  function lastText() {
+    var v = view(); if (!v || !v.last) return '';
+    var n = names(), L = v.last;
+    if (L.kind === 'draw') {
+      return L.src === 'disc'
+        ? n[L.p] + verb(L.p, ' takes the ', ' take the ') + cardName(L.card) + ' from the discard pile.'
+        : n[L.p] + verb(L.p, ' draws from the stock.', ' draw from the stock.');
     }
-    const bd = bestDiscard(h);
-    let c = bd.c;
-    if (level === 0 && Math.random() < 0.3) c = h[Math.floor(Math.random() * h.length)];
-    const after = best(h.filter(x => x !== c)).dw;
-    const knockAt = level === 2 ? (after === 0 ? 0 : after <= 4 ? after : -1) : level === 1 ? 10 : 6;
-    const knock = after === 0 || (after <= 10 && after <= knockAt);
-    discard(1, c, knock);
-  }
-  function update(dt) {
-    if (!G) return;
-    G.msgT -= dt; if (G.anim) { G.anim.t += dt * 4; if (G.anim.t >= 1) G.anim = null; }
-    if (frozen || G.over) return;
-    if (G.phase !== 'end' && (G.turn === 1 || auto)) { G.cpuT -= dt; if (G.cpuT <= 0) { const sw = G.turn; if (auto && sw === 0) { G.hands = [G.hands[1], G.hands[0]]; cpuTurn(); G.hands = [G.hands[1], G.hands[0]]; } else cpuTurn(); G.cpuT = Math.max(G.cpuT, 0.8); } }
+    if (L.kind === 'discard')
+      return n[L.p] + verb(L.p, ' discards the ', ' discard the ') + cardName(L.card) + '.';
+    if (L.kind === 'drawn-hand')
+      return n[L.p] + verb(L.p, ' discards the ', ' discard the ') + cardName(L.card) +
+        '. No cards left: the hand is a draw.';
+    if (L.kind === 'knock')
+      return n[L.p] + verb(L.p, ' discards the ', ' discard the ') + cardName(L.card) +
+        ' and ' + verb(L.p, 'knocks', 'knock') + (L.endKind === 'Gin' ? ' — Gin!' : '.') +
+        ' ' + n[L.winner] + verb(L.winner, ' scores ', ' score ') + L.pts + '.';
+    return '';
   }
 
-  // ── DISEGNO ─────────────────────────────────────
-  function layout() {
-    const W = PP.W, H = PP.H;
-    const port = H > W;
-    const cw = port ? Math.min(W / 5, H / 8, 100) : Math.min(W / 8.5, H / 6.3, 110), ch = cw * 1.42;
-    const cpuY = port ? 74 : 54;
-    geo = { W, H, port, cw, ch, stock: { x: W / 2 - cw - 10, y: H / 2 - ch / 2 - 10 }, disc: { x: W / 2 + 10, y: H / 2 - ch / 2 - 10 }, handY: H - ch - 18, cpuY, cpuHand: { x: W / 2, y: cpuY } };
+  /* ---------- drawing the table (DOM cards, art from cards.js) ---------- */
+  function cardCanvas(card, back) {
+    var cv = document.createElement('canvas');
+    cv.width = 200; cv.height = 280;
+    var ctx = cv.getContext('2d');
+    if (back) C.back(ctx, 4, 4, 192, 272, '#1d3f8a');
+    else C.face(ctx, 4, 4, 192, 272, card);
+    return cv;
   }
-  function handXs(n, cw, maxW, groups) {
-    // spazio extra tra un gruppo e l'altro
-    const gaps = groups ? groups.length : 0, step = Math.min(cw * 0.78, (maxW - cw - gaps * cw * 0.25) / Math.max(1, n - 1)), xs = [];
-    let x = 0, gi = 0, cnt = 0;
-    for (let i = 0; i < n; i++) { xs.push(x); cnt++; x += step; if (groups && gi < groups.length && cnt === groups[gi]) { x += cw * 0.25; gi++; cnt = 0; } }
-    const tot = xs[n - 1] + cw; return xs.map(v => v + (geo.W - tot) / 2);
-  }
-  function drawHands(ctx) {
-    const { cw, ch } = geo, end = G.phase === 'end' && G.end && !G.end.draw;
-    // CPU: dorso, o carte scoperte a fine mano
-    const ch1 = G.hands[1];
-    if (end) {
-      const b = best(ch1), cards = b.melds.flat().concat(b.dead), xs = handXs(cards.length, cw * 0.8, geo.W - 40, b.melds.map(m => m.length));
-      cards.forEach((c, i) => { const isDead = b.dead.includes(c), laid = G.end.laid.includes(c); C.face(ctx, xs[i], geo.cpuY + (isDead && !laid ? 10 : 0), cw * 0.8, ch * 0.8, c, laid, isDead && !laid ? 0.25 : 0); });
+  function render() {
+    var v = view(); if (!v) return;
+    var n = names(), opp = 1 - v.viewer, ended = v.phase === 'end' && v.end;
+    /* opponent seat: backs, or the revealed hand when the hand ends */
+    opponentsEl.innerHTML = '';
+    var seat = document.createElement('div');
+    seat.className = 'seat' + (v.turn === opp && !ended ? ' on' : '');
+    var who = MARKS[opp] + ' ' + n[opp] + ' · ' + v.counts[opp] +
+      (v.counts[opp] === 1 ? ' card' : ' cards') +
+      (v.dealer === opp ? ' · dealer' : '') + ' · ' + v.scores[opp] + ' pts';
+    if (ended && v.end.reveal) {
+      var lay = layoutHand(v.end.reveal[opp]);
+      var laidKeys = {};
+      (v.end.laid || []).forEach(function (c) { laidKeys[ckey(c)] = 1; });
+      var meldN = lay.meldSizes.reduce(function (a, b) { return a + b; }, 0);
+      seat.innerHTML = '<span class="who">' + who + '</span><span class="reveal"></span>';
+      var rev = seat.querySelector('.reveal');
+      lay.cards.forEach(function (c, i) {
+        var cv = cardCanvas(c, false);
+        if (i < meldN) cv.className = 'meld';
+        if (opp !== (v.end.who === undefined ? -1 : v.end.who) && laidKeys[ckey(c)]) cv.className = 'laid';
+        cv.setAttribute('role', 'img');
+        cv.setAttribute('aria-label', cardName(c));
+        rev.appendChild(cv);
+      });
     } else {
-      const xs = handXs(ch1.length, cw * 0.7, Math.min(geo.W - 40, cw * 6));
-      ch1.forEach((c, i) => C.back(ctx, xs[i], geo.cpuY, cw * 0.7, ch * 0.7, BACK));
+      seat.innerHTML = '<span class="who">' + who + '</span><span class="backs"></span>';
+      var backsEl = seat.querySelector('.backs');
+      var shown = Math.min(v.counts[opp], 11);
+      for (var k = 0; k < shown; k++) backsEl.appendChild(cardCanvas(null, true));
     }
-    // giocatore
-    const h = G.hands[0], groups = G.meldCount || [], xs = handXs(h.length, cw, geo.W - 30, groups);
-    const meldSet = new Set(h.slice(0, groups.reduce((s, n) => s + n, 0)));
-    handRects = [];
-    h.forEach((c, i) => {
-      const sel = G.hover === c, lift = (G.drawn === c && G.phase === 'discard' ? 14 : 0) + (sel ? 8 : 0);
-      const y = geo.handY - lift;
-      C.face(ctx, xs[i], y, cw, ch, c, G.knockMode && G.phase === 'discard', 0);
-      if (!meldSet.has(c)) { ctx.fillStyle = 'rgba(0,0,0,.18)'; ctx.beginPath(); ctx.roundRect(xs[i], y + ch - 8, i < h.length - 1 ? xs[i + 1] - xs[i] : cw, 8, 3); ctx.fill(); }
-      handRects.push({ c, x: xs[i], y, w: i < h.length - 1 ? xs[i + 1] - xs[i] : cw, h: ch });
+    opponentsEl.appendChild(seat);
+    /* centre: stock, discard pile, deadwood */
+    stockEl.innerHTML = '';
+    stockEl.appendChild(cardCanvas(null, true));
+    var dn = document.createElement('span');
+    dn.className = 'deck-n'; dn.textContent = v.stockN + ' in stock';
+    stockEl.appendChild(dn);
+    var turn = myTurn();
+    var canDraw = turn && v.phase === 'draw';
+    stockEl.classList.toggle('can-draw', !!canDraw);
+    stockEl.setAttribute('aria-label', canDraw
+      ? 'Draw from the stock (' + v.stockN + ' cards)'
+      : 'Stock, ' + v.stockN + ' cards');
+    pileEl.innerHTML = '';
+    if (v.top) pileEl.appendChild(cardCanvas(v.top, false));
+    pileEl.classList.toggle('can-draw', !!canDraw && !!v.top);
+    pileEl.setAttribute('aria-label', v.top
+      ? (canDraw ? 'Take the ' + cardName(v.top) + ' from the discard pile'
+                 : 'Discard pile, top card ' + cardName(v.top))
+      : 'Discard pile is empty');
+    var dw = viewerDw(v);
+    deadBox.className = dw <= 10 ? 'ok' : '';
+    deadBox.innerHTML = '<span class="dw-n">' + dw + '</span>' +
+      '<span class="dw-l">deadwood</span>' +
+      '<span class="dw-l">' + (dw === 0 ? 'Gin!' : dw <= 10 ? 'you can knock' : 'knock at 10 or less') + '</span>';
+    deadBox.setAttribute('aria-label', 'Your deadwood is ' + dw);
+    /* hand, melds first with gold underlines */
+    handEl.innerHTML = '';
+    var handLay = passOpen ? null : layoutHand(ended && v.end.reveal ? v.end.reveal[v.viewer] : v.hand);
+    var count = passOpen ? v.counts[v.viewer] : handLay.cards.length;
+    var meldTotal = handLay ? handLay.meldSizes.reduce(function (a, b) { return a + b; }, 0) : 0;
+    var groupStarts = {};
+    if (handLay) {
+      var acc = 0;
+      handLay.meldSizes.forEach(function (sz) { if (acc > 0) groupStarts[acc] = 1; acc += sz; });
+      if (acc > 0 && acc < count) groupStarts[acc] = 1;
+    }
+    for (var i = 0; i < count; i++) {
+      var btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'card'; btn.style.zIndex = i + 1;
+      if (groupStarts[i]) btn.classList.add('group-start');
+      if (passOpen) {
+        btn.appendChild(cardCanvas(null, true));
+        btn.disabled = true;
+        btn.setAttribute('aria-label', 'Hidden card');
+      } else {
+        var c = handLay.cards[i];
+        btn.appendChild(cardCanvas(c, false));
+        btn.dataset.r = c.r; btn.dataset.s = c.s;
+        btn.classList.add(i < meldTotal ? 'meld' : 'dead');
+        var isDrawn = turn && v.phase === 'discard' && v.drawnCard && sameCard(c, v.drawnCard);
+        if (isDrawn) btn.classList.add('drawn');
+        var knockOk = false;
+        if (turn && v.phase === 'discard' && knockMode) {
+          knockOk = !(v.drawnFrom === 'disc' && sameCard(c, v.drawnCard)) &&
+            best(v.hand.filter(function (x) { return !sameCard(x, c); })).dw <= 10;
+          btn.classList.add(knockOk ? 'knock-ok' : 'dim');
+        }
+        btn.setAttribute('aria-label', cardName(c) +
+          (i < meldTotal ? ', in a meld' : ', deadwood ' + val(c)) +
+          (isDrawn ? ', just drawn' : '') +
+          (turn && v.phase === 'discard' ? (knockMode
+            ? (knockOk ? ', discard to knock' : ', cannot knock with this discard')
+            : ', tap to discard') : ''));
+        btn.addEventListener('click', (function (card) {
+          return function (e) { e.currentTarget.blur(); humanDiscard(card); };
+        })(c));
+      }
+      handEl.appendChild(btn);
+    }
+    requestAnimationFrame(function () {
+      var w = handEl.clientWidth, cw = handEl.firstChild ? handEl.firstChild.offsetWidth : 80;
+      if (count > 1 && w) {
+        var step = Math.min(cw - 6, Math.max(26, (w - cw - 36) / (count - 1)));
+        handEl.style.setProperty('--overlap', (step - cw) + 'px');
+      } else handEl.style.setProperty('--overlap', '0px');
     });
-    // sottolineature dorate sotto le combinazioni
-    let k = 0; groups.forEach(n => { const x0 = xs[k], x1 = xs[k + n - 1] + cw; ctx.fillStyle = '#e8b64a'; ctx.fillRect(x0 + 4, geo.handY + ch + 5, x1 - x0 - 8, 3); k += n; });
-  }
-  function draw(ctx, W, H) {
-    if (!G) prep();
-    layout();
-    A.table(ctx, W, H, FELT, { material: 'felt' });
-    const { cw, ch } = geo;
-    // mazzo e scarti
-    for (let k = Math.min(4, Math.ceil(G.stock.length / 8)) - 1; k >= 0; k--) C.back(ctx, geo.stock.x - k * 1.5, geo.stock.y - k * 1.5, cw, ch, BACK);
-    PP.text(`${G.stock.length}`, geo.stock.x + cw / 2, geo.stock.y + ch + 14, 11, 'rgba(255,255,255,.6)', 'center', 800);
-    C.slot(ctx, geo.disc.x, geo.disc.y, cw, ch, '');
-    if (G.discard.length > 1) C.face(ctx, geo.disc.x - 3, geo.disc.y + 2, cw, ch, G.discard[G.discard.length - 2]);
-    if (G.discard.length) C.face(ctx, geo.disc.x, geo.disc.y, cw, ch, G.discard[G.discard.length - 1]);
-    const myDraw = G.phase === 'draw' && G.turn === 0 && !auto;
-    if (myDraw && Math.sin(PP.time * 5) > 0) { ctx.strokeStyle = 'rgba(232,182,74,.8)'; ctx.lineWidth = 3; for (const p of [geo.stock, geo.disc]) { ctx.beginPath(); ctx.roundRect(p.x - 4, p.y - 4, cw + 8, ch + 8, 10); ctx.stroke(); } }
-    drawHands(ctx);
-    // tabellone
-    if (geo.port) {
-      A.panel(ctx, 12, 10, 200, 40, 12, '#0e2a1e', { depth: 3 });
-      PP.text(`You ${G.score[0]}  ·  CPU ${G.score[1]}`, 24, 30, 14, '#ffe08a', 'left', 900); PP.text(`/${TARGETS[target]}`, 200, 30, 11, 'rgba(255,255,255,.55)', 'right', 700);
-    } else {
-      A.panel(ctx, 12, H / 2 - 50, 120, 100, 12, '#0e2a1e', { depth: 3 });
-      PP.text('You', 26, H / 2 - 24, 13, '#fff', 'left', 800); PP.text(`${G.score[0]}`, 118, H / 2 - 24, 18, '#ffe08a', 'right', 900);
-      PP.text('CPU', 26, H / 2 + 4, 13, '#fff', 'left', 800); PP.text(`${G.score[1]}`, 118, H / 2 + 4, 18, '#ffe08a', 'right', 900);
-      PP.text(`to ${TARGETS[target]}`, 72, H / 2 + 32, 11, 'rgba(255,255,255,.55)', 'center', 700);
-    }
-    // informazioni e pulsanti
-    BTN = [];
-    const dw = best(G.hands[0].length === 11 ? G.hands[0].filter(c => c !== bestDiscard(G.hands[0]).c) : G.hands[0]).dw;
-    const info = G.phase === 'end' ? '' : G.turn === 1 ? 'CPU is thinking…' : G.phase === 'draw' ? 'Draw from the stock or the discard pile' : G.knockMode ? 'Tap the card to discard face down and knock' : 'Tap a card to discard it';
-    PP.text(info, W / 2, geo.handY - 28, 13, 'rgba(255,255,255,.85)', 'center', 750);
-    const myDw = best(G.hands[0]).dw;
-    PP.text(`Deadwood ${G.hands[0].length === 11 ? best(G.hands[0].filter(c => c !== bestDiscard(G.hands[0]).c)).dw : myDw}`, W - 16, geo.handY - (geo.port ? 50 : 28), 13, dw <= 10 ? '#9ef0a8' : '#fff', 'right', 850);
-    if (G.phase === 'discard' && G.turn === 0 && !auto) {
-      const can = bestDiscard(G.hands[0]).dw <= 10;
-      const r = A.button(ctx, geo.port ? W / 2 - 65 : geo.disc.x + cw + 24, geo.port ? geo.disc.y + ch + 26 : geo.disc.y + ch / 2 - 22, 130, 44, bestDiscard(G.hands[0]).dw === 0 ? 'Gin!' : G.knockMode ? 'Cancel' : 'Knock', { primary: can, disabled: !can, color: '#e8b64a' }); BTN.push({ ...r, a: 'knock' });
-    }
-    if (G.phase === 'end') {
-      const e = G.end, bx = W / 2, by = H / 2 - 10;
-      A.panel(ctx, bx - 170, by - 62, 340, 124, 16, '#0e2a1e', { depth: 4 });
-      if (e.draw) PP.text('Hand drawn: no score', bx, by - 26, 18, '#fff', 'center', 850);
-      else { PP.text(`${e.kind}! ${e.winner === 0 ? 'You score' : 'CPU scores'} ${e.pts}`, bx, by - 30, 20, e.winner === 0 ? '#ffe08a' : '#ffb0a0', 'center', 900); PP.text(`Knocker ${e.k.dw} · Defender ${e.ddw}${e.laid.length ? ` (${e.laid.length} laid off)` : ''}`, bx, by - 6, 12, 'rgba(255,255,255,.75)', 'center', 700); }
-      if (!auto && !frozen) { const r = A.button(ctx, bx - 70, by + 14, 140, 40, G.score[0] >= TARGETS[target] || G.score[1] >= TARGETS[target] ? 'Results' : 'Next hand', { primary: true, color: '#e8b64a' }); BTN.push({ ...r, a: 'next' }); }
-    }
-    if (G.anim) { const a = G.anim, e = PP.easeOut(a.t); if (a.from) { const to = a.toDisc ? geo.disc : a.to === 0 ? { x: W / 2 - cw / 2, y: geo.handY } : { x: W / 2, y: geo.cpuY }; const x = lerp(a.from.x, to.x, e), y = lerp(a.from.y, to.y, e); if (a.open) C.face(ctx, x, y, cw, ch, a.c); else C.back(ctx, x, y, cw, ch, BACK); } }
-    if (G.msgT > 0 && G.phase !== 'end') { ctx.globalAlpha = clamp(G.msgT * 2, 0, 1); PP.text(G.msg, W / 2, geo.stock.y - 22, 18, G.msgCol, 'center', 900); ctx.globalAlpha = 1; }
+    handLabel.textContent = passOpen ? '' :
+      MARKS[v.viewer] + ' ' + n[v.viewer] + ' · ' + v.counts[v.viewer] + ' cards · ' +
+      v.scores[v.viewer] + ' points' + (v.dealer === v.viewer ? ' · dealer' : '');
+    /* HUD, knock button, hint */
+    hudTurn.textContent = ended ? (v.matchOver ? 'Game over' : 'Hand over')
+      : MARKS[v.turn] + ' ' + n[v.turn] + (turn ? ' — your turn' : ' to play');
+    hudScore.textContent = 'Hand ' + (v.roundNo + 1) + ' · ' +
+      n[0] + ' ' + v.scores[0] + ' · ' + n[1] + ' ' + v.scores[1] + ' · first to ' + v.target;
+    hudDead.textContent = 'Deadwood ' + dw;
+    var canKnock = turn && v.phase === 'discard' && dw <= 10;
+    knockBtn.classList.toggle('hidden', !(turn && v.phase === 'discard'));
+    knockBtn.disabled = !canKnock && !knockMode;
+    knockBtn.textContent = knockMode ? 'Cancel knock' : dw === 0 ? 'Gin!' : 'Knock';
+    knockBtn.setAttribute('aria-label', knockMode ? 'Cancel knock'
+      : canKnock ? (dw === 0 ? 'Go Gin with your next discard' : 'Knock with your next discard')
+      : 'Knock is available at deadwood 10 or less; yours is ' + dw);
+    hintEl.textContent = ended ? ''
+      : passOpen ? 'Hands stay hidden until the next player is ready'
+      : turn ? (v.phase === 'draw'
+          ? 'Draw from the stock or take the ' + (v.top ? cardName(v.top) : 'discard')
+          : knockMode ? 'Tap the card to discard face down and knock'
+          : 'Tap a card to discard it' + (canKnock ? ' · or press ' + (dw === 0 ? 'Gin!' : 'Knock') : ''))
+      : mode === 'cpu' ? 'CPU is thinking…'
+      : mode === 'online' ? 'Waiting for your rival…'
+      : 'Pass the device';
+    if (v.last) resultEl.textContent = lastText();
   }
 
-  // ── INPUT ───────────────────────────────────────
-  const inside = (p, r, w, h) => p.x >= r.x && p.x <= r.x + w && p.y >= r.y && p.y <= r.y + h;
-  function pointerDown(p) {
-    if (!G || G.over || frozen || auto) return;
-    for (const b of BTN) if (A.hit(p, b)) { if (b.a === 'next') return nextHand(); if (b.a === 'knock') { G.knockMode = !G.knockMode; sfx.click && sfx.click(); return; } }
-    if (G.turn !== 0) return;
-    if (G.phase === 'draw') {
-      if (inside(p, geo.stock, geo.cw, geo.ch)) return drawFrom(0, 'stock');
-      if (G.discard.length && inside(p, geo.disc, geo.cw, geo.ch)) return drawFrom(0, 'disc');
+  /* ---------- human input ---------- */
+  function humanDraw(src) {
+    if (!myTurn()) return;
+    var v = view();
+    if (v.phase !== 'draw') {
+      resultEl.textContent = 'You already drew — tap a card to discard it.';
+      sBad(); return;
+    }
+    sendAction({ k: 'draw', src: src });
+  }
+  function humanDiscard(card) {
+    if (!myTurn()) return;
+    var v = view();
+    if (v.phase !== 'discard') {
+      resultEl.textContent = 'Draw first: tap the stock or the discard pile.';
+      sBad(); return;
+    }
+    if (v.drawnFrom === 'disc' && sameCard(card, v.drawnCard)) {
+      resultEl.textContent = 'You cannot discard the card you just picked up.';
+      sBad(); return;
+    }
+    if (knockMode) {
+      var dw = best(v.hand.filter(function (x) { return !sameCard(x, card); })).dw;
+      if (dw > 10) {
+        resultEl.textContent = 'Deadwood would be ' + dw + ': too much to knock. Pick another discard.';
+        sBad(); return;
+      }
+      knockMode = false;
+      sendAction({ k: 'discard', card: { r: card.r, s: card.s }, knock: true });
       return;
     }
-    if (G.phase === 'discard') {
-      for (let i = handRects.length - 1; i >= 0; i--) { const r = handRects[i]; if (inside(p, r, r.w, r.h)) {
-        const c = r.c;
-        if (G.drawnFrom === 'disc' && c === G.drawn && G.hands[0].length === 11) { say('You can’t discard the card you just picked up', '#ffd0a0'); return; }
-        if (G.knockMode) { const dw = best(G.hands[0].filter(x => x !== c)).dw; if (dw > 10) { say(`Deadwood would be ${dw}: too much to knock`, '#ffd0a0'); return; } G.knockMode = false; return discard(0, c, true); }
-        return discard(0, c, false);
-      } }
+    sendAction({ k: 'discard', card: { r: card.r, s: card.s }, knock: false });
+  }
+  function sendAction(m) {
+    if (mode === 'online' && mySlot === 1) {
+      localLock = true; render();
+      if (!room.sendDirect(m, { reliable: true })) room.send(m.k, m);
+      return;
+    }
+    var p = mode === 'duo' ? viewer : mySlot;
+    if (m.k === 'draw') applyDraw(p, m.src);
+    else if (m.k === 'discard') applyDiscard(p, m.card, m.knock);
+  }
+  stockEl.addEventListener('click', function (e) { e.currentTarget.blur(); humanDraw('stock'); });
+  pileEl.addEventListener('click', function (e) { e.currentTarget.blur(); humanDraw('disc'); });
+  knockBtn.addEventListener('click', function (e) {
+    e.currentTarget.blur();
+    if (!myTurn()) return;
+    var v = view();
+    if (v.phase !== 'discard') return;
+    if (!knockMode && viewerDw(v) > 10) {
+      resultEl.textContent = 'Deadwood ' + viewerDw(v) + ': you can knock at 10 or less.';
+      sBad(); return;
+    }
+    knockMode = !knockMode; sClick(); render();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
+      if (panelOpen && paused) { hidePanel(); e.preventDefault(); return; }
+      if (playing && !panelOpen && !passOpen) { pauseGame(); e.preventDefault(); }
+      return;
+    }
+    if (!myTurn()) return;
+    if (e.code === 'KeyS') { e.preventDefault(); humanDraw('stock'); return; }
+    if (e.code === 'KeyD') { e.preventDefault(); humanDraw('disc'); return; }
+    if (e.code === 'KeyK') { e.preventDefault(); knockBtn.click(); return; }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      var cards = Array.prototype.slice.call(handEl.querySelectorAll('.card:not([disabled])'));
+      if (!cards.length) return;
+      var idx = cards.indexOf(document.activeElement);
+      idx = idx < 0 ? 0 : clamp(idx + (e.key === 'ArrowRight' ? 1 : -1), 0, cards.length - 1);
+      cards[idx].focus(); e.preventDefault();
+    }
+  });
+
+  /* ---------- panels / hand over ---------- */
+  var primaryFn = null, secondaryFn = null;
+  function showPanel(eyebrow, title, text, primary, pf, secondary, sf) {
+    $('ov-title').textContent = eyebrow;
+    $('ov-name').textContent = title;
+    $('ov-text').textContent = text;
+    var p = $('ov-primary'), s = $('ov-secondary');
+    p.textContent = primary; s.textContent = secondary;
+    primaryFn = pf; secondaryFn = sf;
+    overlayEl.classList.remove('hidden'); panelOpen = true;
+    p.focus();
+  }
+  function hidePanel() { overlayEl.classList.add('hidden'); panelOpen = false; paused = false; }
+  $('ov-primary').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); if (primaryFn) primaryFn(); });
+  $('ov-secondary').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); if (secondaryFn) secondaryFn(); });
+
+  function handOverPanel() {
+    var v = view();
+    if (!v || v.phase !== 'end' || !v.end || panelOpen) return;
+    var n = names(), e = v.end;
+    var scoreLine = n[0] + ' ' + v.scores[0] + ' · ' + n[1] + ' ' + v.scores[1] +
+      ' — first to ' + v.target + '.';
+    if (!v.matchOver) {
+      if (e.draw) {
+        showPanel('Hand ' + (v.roundNo + 1) + ' over', 'Hand drawn',
+          'The stock ran low, so nobody scores.\n' + scoreLine,
+          'Next hand', nextHandIntent, 'Main menu', openMenu);
+      } else {
+        var w = e.winner;
+        if (isYou(w)) sWin(); else if (mode !== 'duo') sLose();
+        showPanel('Hand ' + (v.roundNo + 1) + ' over',
+          e.kind + '! ' + n[w] + verb(w, ' scores ', ' score ') + e.pts,
+          n[e.who] + verb(e.who, ' knocked with ', ' knocked with ') + e.kdw +
+            ' deadwood; ' + n[1 - e.who] + ' had ' + e.ddw +
+            (e.laid && e.laid.length ? ' after laying off ' + e.laid.length +
+              (e.laid.length === 1 ? ' card' : ' cards') : '') + '.\n' + scoreLine,
+          'Next hand', nextHandIntent, 'Main menu', openMenu);
+      }
+      return;
+    }
+    var mw = v.matchWinner;
+    var youWon = mode === 'duo' ? null : isYou(mw);
+    if (mode === 'cpu' && !counted) {
+      counted = true;
+      if (mw === 0) store('wins', (store('wins') || 0) + 1);
+      updateRecord();
+    }
+    if (youWon) sWin(); else if (youWon === false) sLose();
+    showPanel('Game over',
+      mode === 'duo' ? n[mw] + ' wins!' : youWon ? 'You win the game!' : n[mw] + ' wins the game',
+      'Final score ' + v.scores[0] + '–' + v.scores[1] + ' (first to ' + v.target + ').' +
+        (mode === 'online' ? '\nPlay again if your rival agrees too — the first dealer swaps.' : ''),
+      'Play again', function () {
+        hidePanel();
+        if (mode === 'online') requestRematch();
+        else startLocal(mode, true);
+      },
+      'Main menu', openMenu);
+  }
+  function nextHandIntent() {
+    hidePanel();
+    if (mode === 'online' && mySlot === 1) {
+      if (!room.sendDirect({ k: 'next' }, { reliable: true })) room.send('next', { k: 'next' });
+      showPanel('Gin Rummy', 'Next hand…', 'Waiting for the next deal.',
+        'Waiting…', function () {}, 'Leave game', openMenu);
+    } else nextHand();
+  }
+
+  /* ---------- pass the device (duo) ---------- */
+  var passPlayer = 0;
+  function passTo(p, text) {
+    passPlayer = p; passOpen = true; viewer = p; knockMode = false;
+    $('pass-name').textContent = names()[p];
+    $('pass-text').textContent = text;
+    passEl.classList.remove('hidden');
+    render();
+    $('pass-ready').focus();
+  }
+  $('pass-ready').addEventListener('click', function (e) {
+    e.currentTarget.blur(); sClick();
+    passOpen = false; viewer = passPlayer;
+    passEl.classList.add('hidden');
+    render();
+  });
+  $('pass-menu').addEventListener('click', function (e) {
+    e.currentTarget.blur(); sClick(); openMenu();
+  });
+
+  /* ---------- online: host arbitrates (turn-based) ---------- */
+  function snapshot() {
+    return {
+      seq: ++stateSeq, counts: S.hands.map(function (h) { return h.length; }),
+      guestHand: S.hands[1], stockN: S.stock.length,
+      top: S.discard[S.discard.length - 1] || null, discardN: S.discard.length,
+      turn: S.turn, phase: S.phase, scores: S.scores, dealer: S.dealer,
+      target: S.target, handsPlayed: S.handsPlayed, roundNo: S.roundNo,
+      drawnFrom: S.turn === 1 ? S.drawnFrom : null,
+      drawnCard: S.turn === 1 ? S.drawnCard : null,
+      end: S.end, last: S.last,
+      matchOver: S.matchOver, matchWinner: S.matchWinner
+    };
+  }
+  function broadcast() { if (room) room.replaceState(snapshot()); }
+  function hostReceive(m) {
+    if (!room || !room.isHost || !S) return;
+    if (m.k === 'draw') applyDraw(1, m.src);                 // validates turn/phase
+    else if (m.k === 'discard') applyDiscard(1, m.card, !!m.knock);
+    else if (m.k === 'next') { hidePanel(); nextHand(); }
+    else if (m.k === 'again') { againPeer = true; checkRematch(); }
+  }
+  function applySnapshot(snap) {
+    if (!snap || snap.seq <= appliedSeq) return;
+    if (room && room.isHost) { appliedSeq = snap.seq; return; }  // host is authoritative
+    var wasEnd = G && G.phase === 'end', wasMatch = G && G.matchOver;
+    appliedSeq = snap.seq; G = snap; localLock = false; knockMode = false;
+    if (snap.last && snap.last.kind === 'discard') sCard();
+    else if (snap.last && snap.last.kind === 'draw') sDraw();
+    else if (snap.last && snap.last.kind === 'knock') sKnock();
+    if (snap.phase !== 'end' && panelOpen) hidePanel();   // next hand / rematch started
+    if (!snap.matchOver) { againMe = false; againPeer = false; }
+    render();
+    if (snap.phase === 'end' && (!wasEnd || (snap.matchOver && !wasMatch)))
+      after(reduced ? 0.4 : 1.15, handOverPanel);
+  }
+  function requestRematch() {
+    againMe = true;
+    if (room) { if (!room.sendDirect({ k: 'again' }, { reliable: true })) room.send('again', { k: 'again' }); }
+    showPanel('Game over', 'Rematch?', 'Waiting for your rival to accept the rematch…',
+      'Waiting…', function () {}, 'Leave game', openMenu);
+    checkRematch();
+  }
+  function checkRematch() {
+    if (!room || !room.isHost || !againMe || !againPeer) return;
+    againMe = false; againPeer = false;
+    hidePanel(); counted = false; timers = [];
+    sessionDealer = 1 - sessionDealer;
+    viewer = 0;
+    resetMatch(sessionDealer);
+    broadcast(); render();
+    resultEl.textContent = 'New game — ' + names()[S.turn] +
+      verb(S.turn, ' plays first.', ' play first.');
+  }
+  function startOnline(r) {
+    room = r; mode = 'online'; mySlot = r.isHost ? 0 : 1; viewer = mySlot;
+    playing = true; paused = false; counted = false; passOpen = false; knockMode = false;
+    localLock = false;
+    againMe = false; againPeer = false; timers = [];
+    stateSeq = 0; appliedSeq = 0; G = null; waitingShown = false;
+    sessionDealer = 1;                    // host plays first in game one
+    lastPeerSeen = performance.now(); lastPeerBeat = 0; beatTimer = 0;
+    store('played', (store('played') || 0) + 1);
+    startEl.classList.add('hidden'); passEl.classList.add('hidden');
+    stageEl.classList.remove('hidden'); hudEl.classList.remove('hidden');
+    hidePanel();
+    if (r.isHost) {
+      resetMatch(sessionDealer);
+      broadcast(); render();
+      resultEl.textContent = 'You play first. Draw from the stock or take the ' +
+        cardName(S.discard[S.discard.length - 1]) + '.';
+    } else {
+      resultEl.textContent = 'Your rival plays first.';
+    }
+    r.on('state', function (s) { lastPeerSeen = performance.now(); if (s) applySnapshot(s); });
+    function onMsg(m) {
+      if (!m || m.mine) return;
+      lastPeerSeen = performance.now();
+      var d = m.d || m;
+      if (!d.k && m.type) d = { k: m.type, src: d.src, card: d.card, knock: d.knock };
+      hostReceive(d);
+    }
+    r.on('event', onMsg);
+    r.on('direct-message', onMsg);
+    r.on('players-data', function (all) {
+      Object.keys(all || {}).forEach(function (uid) {
+        if (uid !== r.uid && all[uid] && all[uid].t && all[uid].t !== lastPeerBeat) {
+          lastPeerBeat = all[uid].t; lastPeerSeen = performance.now();
+        }
+      });
+    });
+    r.on('player-left', function () { leftAlone('Your rival left the game.'); });
+    r.on('closed', function (ev) { if (ev && ev.reason !== 'left') leftAlone('The game was closed.'); });
+  }
+  function leftAlone(text) {
+    if (!playing || mode !== 'online') return;
+    showPanel('Online', 'Game over', text, 'Main menu', openMenu, 'Main menu', openMenu);
+  }
+  function leaveOnline() {
+    if (room) { var r = room; room = null; try { r.leave(); } catch (e) {} }
+  }
+
+  /* ---------- screens ---------- */
+  function startLocal(m, swapDealer) {
+    leaveOnline();
+    mode = m; playing = true; paused = false; counted = false; timers = [];
+    passOpen = false; knockMode = false;
+    sessionDealer = swapDealer ? 1 - sessionDealer : 1;
+    viewer = m === 'duo' ? 1 - sessionDealer : 0;
+    store('played', (store('played') || 0) + 1);
+    startEl.classList.add('hidden'); passEl.classList.add('hidden');
+    stageEl.classList.remove('hidden'); hudEl.classList.remove('hidden');
+    hidePanel();
+    resetMatch(sessionDealer);
+    render();
+    resultEl.textContent = names()[S.turn] + verb(S.turn, ' plays first', ' play first') +
+      '. Draw from the stock or take the ' + cardName(S.discard[S.discard.length - 1]) + '.';
+    if (m === 'duo') passTo(S.turn, resultEl.textContent);
+    else maybeCpu();
+  }
+  function openMenu() {
+    leaveOnline();
+    playing = false; paused = false; passOpen = false; knockMode = false; timers = [];
+    hidePanel(); passEl.classList.add('hidden');
+    stageEl.classList.add('hidden'); hudEl.classList.add('hidden');
+    startEl.classList.remove('hidden');
+    updateRecord();
+  }
+  function pauseGame() {
+    if (!playing || panelOpen || passOpen) return;
+    var v = view(); if (!v || v.phase === 'end') return;
+    if (mode === 'online') {
+      showPanel('Paused', 'Gin Rummy', 'Online games keep going — your rival can still play.',
+        'Resume', hidePanel, 'Leave game', openMenu);
+    } else {
+      paused = true;
+      showPanel('Paused', 'Gin Rummy', hudScore.textContent + ' · Deadwood ' + viewerDw(v) + '.',
+        'Resume', hidePanel, 'Main menu', openMenu);
     }
   }
-  function pointerMove(p) { G && (G.hover = (handRects.slice().reverse().find(r => inside(p, r, r.w, r.h)) || {}).c); }
-  function keyDown(code) {
-    if (!G || auto) return;
-    if (G.phase === 'draw' && G.turn === 0) { if (code === 'KeyS') drawFrom(0, 'stock'); if (code === 'KeyD') drawFrom(0, 'disc'); }
-    if (code === 'KeyK' && G.phase === 'discard') G.knockMode = !G.knockMode;
-    if ((code === 'Enter' || code === 'Space') && G.phase === 'end') nextHand();
+  function updateRecord() {
+    var wins = store('wins') || 0, played = store('played') || 0;
+    recordEl.textContent = played
+      ? 'Games won vs Computer: ' + wins + ' · games started: ' + played : '';
   }
 
-  function demo(n) {
-    start(); frozen = true; layout();
-    const mk = s => s.split(' ').map(t => ({ r: '0A23456789TJQK'.indexOf(t[0]), s: 'SHDC'.indexOf(t[1]) }));
-    if (n === 1) { G.hands[0] = mk('5H 6H 7H 9S 9D 9C KC 2D 3S JH'); sortHand(); G.turn = 0; G.phase = 'draw'; G.discard = mk('4C 8H'); G.score = [34, 21]; }
-    else if (n === 2) { G.hands[0] = mk('5H 6H 7H 8H 9S 9D 9C 2D 3S AH 4D'); sortHand(); G.turn = 0; G.phase = 'discard'; G.drawn = G.hands[0].find(c => c.r === 8); G.drawnFrom = 'stock'; G.knockMode = true; G.score = [62, 48]; }
-    else { G.hands[0] = mk('5H 6H 7H 8H 9S 9D 9C 2D AH 3C'); G.hands[1] = mk('QS QD QH 4C 5C 6C KD 8S 2S JD'); sortHand(); doKnock(0); G.score = [88, 55]; G.msgT = 0; }
+  function segGroup(selector, attr, current, apply) {
+    document.querySelectorAll(selector).forEach(function (b) {
+      var val = +b.dataset[attr];
+      b.setAttribute('aria-pressed', String(val === current));
+      b.classList.toggle('on', val === current);
+      b.addEventListener('click', function () {
+        apply(val); sClick();
+        document.querySelectorAll(selector).forEach(function (x) {
+          var xv = +x.dataset[attr];
+          x.classList.toggle('on', xv === val);
+          x.setAttribute('aria-pressed', String(xv === val));
+        });
+        b.blur();
+      });
+    });
   }
-  function icon(c, S) {
-    A.table(c, S, S, FELT, { vignette: 0.6 });
-    const w = S * 0.32, h = w * 1.42;
-    [[9, 0], [9, 1], [9, 2]].forEach(([r, s], i) => C.face(c, S * 0.08 + i * S * 0.14, S * 0.1 + i * S * 0.04, w, h, { r, s }));
-    [[5, 1], [6, 1], [7, 1]].forEach(([r, s], i) => C.face(c, S * 0.42 + i * S * 0.14, S * 0.4 + i * S * 0.04, w, h, { r, s }));
-  }
-
-  PP.run({
-    id: GAME_ID,
-    title: 'Gin Rummy',
-    intro: 'Form sets and runs, keep your deadwood low and knock before the CPU does.\nGo Gin with no deadwood at all for a 25-point bonus.',
-    stats: () => [{ label: 'Games won', value: store.get('wins', 0), hi: true }, { label: 'Games', value: store.get('played', 0) }],
-    choices: () => [
-      { label: 'Play to', style: 'cards', value: target, onChange: i => { target = i; PP.showMain(); }, options: [{ label: '50 points', desc: 'A short game' }, { label: '100 points', desc: 'The standard game' }, { label: '150 points', desc: 'A long match' }] },
-      { label: 'CPU', options: LEVELS, value: level, onChange: i => { level = i; PP.showMain(); }, descs: ['Makes careless discards', 'Knocks as soon as it can', 'Waits for a strong knock or Gin'] },
-    ],
-    playLabel: 'Deal',
-    pauseText: () => `You ${G.score[0]} · CPU ${G.score[1]}`,
-    init() { target = store.get('target', 1); level = store.get('level', 1); },
-    start() { auto = false; frozen = false; store.set('target', target); store.set('level', level); start(); },
-    update, draw, pointerDown, pointerMove, keyDown, demo, icon,
+  segGroup('.seg-btn.lvl', 'level', level, function (v) { level = v; store('level', v); });
+  segGroup('.seg-btn.tgt', 'target', targetIdx, function (v) { targetIdx = v; store('target', v); });
+  $('btn-cpu').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); startLocal('cpu'); });
+  $('btn-duo').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); startLocal('duo'); });
+  $('btn-online').addEventListener('click', function (e) {
+    e.currentTarget.blur(); sClick();
+    if (!window.PewPlayLobby) return;
+    window.PewPlayLobby.open({ game: GAME_ID, max: 2, title: 'Play online', gameTitle: 'Gin Rummy', onReady: startOnline, onCancel: openMenu });
   });
+  $('btn-pause').addEventListener('click', function (e) { e.currentTarget.blur(); pauseGame(); });
+  var soundBtn = $('btn-sound');
+  function syncSound() {
+    soundBtn.setAttribute('aria-pressed', String(!muted));
+    soundBtn.setAttribute('aria-label', muted ? 'Sound off' : 'Sound on');
+  }
+  soundBtn.addEventListener('click', function (e) {
+    e.currentTarget.blur(); muted = !muted; store('muted', muted); syncSound();
+    if (!muted) sClick();
+  });
+  syncSound(); updateRecord();
+  window.addEventListener('resize', function () { if (playing) render(); });
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      hiddenSince = performance.now();
+      if (playing && mode !== 'online' && !panelOpen && !passOpen) pauseGame();
+    } else hiddenSince = 0;
+  });
+  window.addEventListener('pagehide', leaveOnline);
+
+  /* ---------- main loop: timers + online heartbeat ---------- */
+  var last = performance.now();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    var dt = Math.min(0.1, (now - last) / 1000); last = now;
+    if (playing && (!paused || mode === 'online')) {
+      for (var i = timers.length - 1; i >= 0; i--) {
+        timers[i].t -= dt;
+        if (timers[i].t <= 0) { var fn = timers[i].fn; timers.splice(i, 1); fn(); }
+      }
+    }
+    if (mode === 'online' && room && playing) {
+      beatTimer -= dt;
+      if (beatTimer <= 0) { beatTimer = 2; try { room.setMine({ t: Date.now() }); } catch (e) {} }
+      var v = view();
+      var silent = (now - lastPeerSeen) / 1000;
+      if (silent > 30 && v && v.phase !== 'end') { leftAlone('Your rival lost the connection or closed the game.'); lastPeerSeen = now; }
+      else if (silent > 9 && !panelOpen && v && v.phase !== 'end' && !waitingShown) {
+        waitingShown = true;
+        showPanel('Online', 'Waiting…', 'Waiting for your rival…', 'Keep waiting', hidePanel, 'Leave game', openMenu);
+      }
+      if (silent <= 9) waitingShown = false;
+      if (hiddenSince && now - hiddenSince > 15000) openMenu();
+    }
+  }
+  resetMatch(1);
+  playing = false;
+  requestAnimationFrame(frame);
 })();
