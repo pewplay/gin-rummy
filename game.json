@@ -1,12 +1,12 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Gin Rummy",
-  "description": "Play Gin Rummy against the CPU: build sets and runs, knock with low deadwood or go Gin for the bonus. Free card game in your browser.",
-  "about": "Gin Rummy is the classic two-player card game, played here against a CPU opponent on a green felt table. Each player holds ten cards. On your turn you draw one card, either the unknown top of the stock or the face-up card on the discard pile, and then discard one.\n\nThe aim is to arrange your hand into melds: sets of three or four cards of the same rank, and runs of three or more cards in sequence in the same suit. Cards that are not in a meld are deadwood, counted at face value with picture cards worth ten. Your hand is sorted automatically, with melds underlined in gold, and the deadwood count is always shown.\n\nWhen your deadwood is ten or less you can knock to end the hand. With no deadwood at all you go Gin for a 25-point bonus. Watch out: if the CPU has less deadwood after laying off its cards on your melds, it undercuts you. Play to 50, 100 or 150 points.",
-  "howToPlay": "Draw from the stock or the discard pile, then tap a card to discard it. Make sets and runs to reduce your deadwood. When your deadwood is 10 or less, press Knock and choose your discard to end the hand; with zero deadwood you go Gin.",
+  "description": "Form sets and runs, keep your deadwood low and knock first — or go Gin for the bonus. Gin Rummy vs computer, friend or online, free in your browser.",
+  "about": "Gin Rummy is the classic two-player card game, played on a green felt table. Each player holds ten cards. On your turn you draw one card, either the unknown top of the stock or the face-up card on the discard pile, and then discard one.\n\nThe aim is to arrange your hand into melds: sets of three or four cards of the same rank, and runs of three or more cards in sequence in the same suit, with aces low. Cards that are not in a meld are deadwood, counted at face value with picture cards worth ten. Your hand is sorted automatically, melds are underlined in gold, and your deadwood count is always shown.\n\nWhen your deadwood is ten or less you can knock to end the hand; the defender then lays off any cards that fit your melds. With no deadwood at all you go Gin for a 25-point bonus and no laying off. Watch out: if the defender ends with the same deadwood or less, you are undercut and they score the difference plus 25. Play to 50, 100 or 150 points against the computer at Easy, Normal or Sharp level, pass the device to a friend with hands hidden between turns, or play online with a code or a quick match.",
+  "howToPlay": "Draw from the stock or the discard pile, then tap a card to discard it. Make sets and runs to reduce your deadwood, shown under the table. When your deadwood is 10 or less, press Knock and choose your discard to end the hand; with zero deadwood you go Gin. The card you just picked up from the discard pile cannot be discarded straight back. With two players on one device, pass it when the screen asks so hands stay hidden; online, share a code or use quick match.",
   "controls": [
     {
-      "input": "Tap stock or discard",
+      "input": "Tap stock or discard pile",
       "action": "Draw a card"
     },
     {
@@ -20,6 +20,10 @@
     {
       "input": "S / D",
       "action": "Draw from stock or discard pile"
+    },
+    {
+      "input": "Arrow keys + Enter",
+      "action": "Choose and discard a card"
     },
     {
       "input": "Esc / P",
@@ -44,6 +48,14 @@
     {
       "question": "Are aces high or low?",
       "answer": "Aces are low: they count one point and can only start a run, as in A-2-3."
+    },
+    {
+      "question": "Can I play Gin Rummy online against a friend?",
+      "answer": "Yes. Choose Online, create a game and share the six-character code, join with a friend's code, or use quick match to play whoever is waiting. Your hand is never shown to your rival until the hand ends."
+    },
+    {
+      "question": "Can two people play on the same device?",
+      "answer": "Yes. Choose 2 players and pass the device when the screen asks: each hand stays hidden until its owner taps I'm ready."
     }
   ],
   "category": "Card",
@@ -52,16 +64,16 @@
     "rummy",
     "cards",
     "classic",
-    "vs cpu"
+    "multiplayer"
   ],
   "author": "PewPlay",
-  "playMode": "SinglePlayer",
+  "playMode": "Both",
   "orientation": "any",
-  "cover": "cover.jpg",
+  "cover": "cover.png",
   "screenshots": [
-    "screenshots/1.jpg",
-    "screenshots/2.jpg",
-    "screenshots/3.jpg"
+    "screenshots/1.png",
+    "screenshots/2.png",
+    "screenshots/3.png"
   ],
   "added": "2026-12-01",
   "draft": false

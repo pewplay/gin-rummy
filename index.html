@@ -1,36 +1,152 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#123a2a">
   <title>Gin Rummy</title>
+  <script src="ui/pewplay-theme.js"></script>
+  <link rel="stylesheet" href="ui/pewplay-ui.css">
   <link rel="stylesheet" href="style.css">
-  <style>:root { --bg: #123a2a; --accent: #e8b64a; }</style>
 </head>
 <body>
-  <main id="game-container">
-    <canvas id="game" aria-label="Gin Rummy game area"></canvas>
+  <!-- Original PewPlay marks: the four suits drawn as SVG symbols.
+       Cards themselves are drawn from code in cards.js. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-spades" viewBox="0 0 100 100"><path d="M50 4C78 34 92 50 92 66a24 24 0 0 1-34 22l6 12H36l6-12A24 24 0 0 1 8 66C8 50 22 34 50 4Z"/></symbol>
+      <symbol id="i-hearts" viewBox="0 0 100 100"><path d="M50 88C20 62 8 44 8 28A20 20 0 0 1 50 18a20 20 0 0 1 42 10c0 16-12 34-42 60Z"/></symbol>
+      <symbol id="i-diamonds" viewBox="0 0 100 100"><path d="M50 2 88 50 50 98 12 50Z"/></symbol>
+      <symbol id="i-clubs" viewBox="0 0 100 100"><path d="M50 6a22 22 0 1 1-8 42 24 24 0 1 0 16 24l6 22H36l6-22a24 24 0 1 0 16-24 22 22 0 0 1-8-42Z"/></symbol>
+      <symbol id="i-cards" viewBox="0 0 100 100">
+        <rect x="2" y="2" width="96" height="96" rx="16" fill="#123a2a"/>
+        <g transform="rotate(-14 34 54)"><rect x="13" y="16" width="42" height="68" rx="6" fill="#fbf8f0"/><text x="34" y="52" text-anchor="middle" font-family="system-ui,sans-serif" font-size="30" font-weight="900" fill="#d2273f">9</text><use href="#i-hearts" x="23" y="54" width="22" height="22" fill="#d2273f"/></g>
+        <g transform="rotate(0 50 54)"><rect x="29" y="12" width="42" height="68" rx="6" fill="#fbf8f0"/><text x="50" y="48" text-anchor="middle" font-family="system-ui,sans-serif" font-size="30" font-weight="900" fill="#d2273f">9</text><use href="#i-diamonds" x="39" y="50" width="22" height="22" fill="#d2273f"/></g>
+        <g transform="rotate(14 66 54)"><rect x="45" y="16" width="42" height="68" rx="6" fill="#fbf8f0"/><text x="66" y="52" text-anchor="middle" font-family="system-ui,sans-serif" font-size="30" font-weight="900" fill="#1c1f2b">9</text><use href="#i-spades" x="55" y="54" width="22" height="22" fill="#1c1f2b"/></g>
+        <rect x="24" y="86" width="52" height="5" rx="2.5" fill="#e8b64a"/>
+      </symbol>
+    </defs>
+  </svg>
 
-    <div class="topbar">
-      <button id="pause-btn" class="icon-btn" type="button" aria-label="Pause"></button>
-      <button id="mute-btn" class="icon-btn" type="button" aria-label="Mute"></button>
+  <main id="app">
+    <div id="hud" class="hidden" aria-live="polite">
+      <span id="hud-turn" class="chip turn"></span>
+      <span id="hud-score" class="chip"></span>
+      <span id="hud-dead" class="chip"></span>
     </div>
 
-    <!-- Menu / pausa / fine partita -->
-    <div id="overlay" class="overlay">
-      <div class="overlay-content">
-        <h1 id="overlay-title"></h1>
-        <p id="overlay-text"></p>
-        <div id="overlay-choices"></div>
-        <div id="overlay-buttons"></div>
+    <section id="stage" class="hidden" aria-label="Gin Rummy table">
+      <div id="opponents" aria-label="Opponent"></div>
+      <p id="result" aria-live="polite"></p>
+      <div id="center">
+        <button id="stock" type="button" aria-label="Draw from the stock"></button>
+        <button id="pile" type="button" aria-label="Discard pile"></button>
+        <div id="dead-box" aria-label="Your deadwood"></div>
+      </div>
+      <div id="controls">
+        <button id="btn-knock" class="pp-btn small hidden" type="button">Knock</button>
+        <span id="hint"></span>
+      </div>
+      <div id="hand" role="group" aria-label="Your hand"></div>
+      <p id="hand-label"></p>
+    </section>
+
+    <div class="topbar">
+      <button id="btn-pause" class="pp-iconbtn" type="button" aria-label="Pause">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
+      </button>
+      <button id="btn-sound" class="pp-iconbtn" type="button" aria-label="Sound on" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7" fill="none" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+
+    <section id="start" class="pp-start" aria-labelledby="start-title">
+      <div class="pp-start-inner">
+        <header class="pp-start-head">
+          <svg class="pp-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#i-cards"/></svg>
+          <div>
+            <h1 id="start-title" class="pp-start-title">Gin Rummy</h1>
+            <p class="pp-start-lead">Form sets and runs, keep your deadwood low and knock before your rival does. Go Gin with no deadwood at all for a 25-point bonus.</p>
+          </div>
+        </header>
+        <div class="pp-modes">
+          <article class="pp-mode">
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#123a2a"/><ellipse cx="80" cy="52" rx="74" ry="34" fill="#1e5a40"/><g transform="rotate(-11 62 50)"><rect x="42" y="14" width="40" height="64" rx="5" fill="#fbf8f0"/><text x="62" y="48" text-anchor="middle" font-family="system-ui,sans-serif" font-size="26" font-weight="900" fill="#d2273f">9</text><use href="#i-hearts" x="51" y="50" width="22" height="22" fill="#d2273f"/></g><g transform="rotate(10 100 50)"><rect x="80" y="14" width="40" height="64" rx="5" fill="#fbf8f0"/><text x="100" y="48" text-anchor="middle" font-family="system-ui,sans-serif" font-size="26" font-weight="900" fill="#1c1f2b">9</text><use href="#i-spades" x="89" y="50" width="22" height="22" fill="#1c1f2b"/></g><rect x="8" y="8" width="34" height="16" rx="8" fill="#0b2a1e"/><text x="25" y="19.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#fff">CPU</text></svg>
+            <h2 class="pp-mode-title">vs Computer</h2>
+            <p class="pp-mode-text">Ten cards each on the green felt. Watch what it picks up.</p>
+            <div class="pp-seg" role="group" aria-label="Computer level">
+              <button class="seg-btn lvl" type="button" data-level="0">Easy</button>
+              <button class="seg-btn lvl" type="button" data-level="1">Normal</button>
+              <button class="seg-btn lvl" type="button" data-level="2">Sharp</button>
+            </div>
+            <div class="pp-seg" role="group" aria-label="Play to">
+              <button class="seg-btn tgt" type="button" data-target="0">To 50</button>
+              <button class="seg-btn tgt" type="button" data-target="1">To 100</button>
+              <button class="seg-btn tgt" type="button" data-target="2">To 150</button>
+            </div>
+            <button id="btn-cpu" class="pp-btn primary" type="button">Deal</button>
+          </article>
+          <article class="pp-mode">
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#123a2a"/><ellipse cx="80" cy="52" rx="74" ry="34" fill="#1e5a40"/><g transform="rotate(-11 56 50)"><rect x="36" y="14" width="40" height="64" rx="5" fill="#fbf8f0"/><text x="56" y="48" text-anchor="middle" font-family="system-ui,sans-serif" font-size="26" font-weight="900" fill="#d2273f">9</text><use href="#i-diamonds" x="45" y="50" width="22" height="22" fill="#d2273f"/></g><g transform="rotate(10 106 50)"><rect x="86" y="14" width="40" height="64" rx="5" fill="#fbf8f0"/><text x="106" y="48" text-anchor="middle" font-family="system-ui,sans-serif" font-size="26" font-weight="900" fill="#1c1f2b">9</text><use href="#i-clubs" x="95" y="50" width="22" height="22" fill="#1c1f2b"/></g><circle cx="24" cy="78" r="9" fill="#ff7a59"/><text x="24" y="82" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="800" fill="#fff">1</text><rect x="127" y="69" width="18" height="18" rx="4" fill="#2ec4b6"/><text x="136" y="82" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="800" fill="#fff">2</text></svg>
+            <h2 class="pp-mode-title">2 players</h2>
+            <p class="pp-mode-text">Pass the device — hands stay hidden between turns.</p>
+            <div class="pp-seg" role="group" aria-label="Play to">
+              <button class="seg-btn tgt" type="button" data-target="0">To 50</button>
+              <button class="seg-btn tgt" type="button" data-target="1">To 100</button>
+              <button class="seg-btn tgt" type="button" data-target="2">To 150</button>
+            </div>
+            <button id="btn-duo" class="pp-btn primary" type="button">Deal</button>
+          </article>
+          <article class="pp-mode">
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#123a2a"/><ellipse cx="80" cy="54" rx="74" ry="34" fill="#1e5a40"/><g transform="rotate(-7 80 52)"><rect x="60" y="16" width="40" height="64" rx="5" fill="#fbf8f0"/><text x="80" y="50" text-anchor="middle" font-family="system-ui,sans-serif" font-size="26" font-weight="900" fill="#d2273f">9</text><use href="#i-hearts" x="69" y="52" width="22" height="22" fill="#d2273f"/></g><path d="M64 14a22 22 0 0 1 32 0M70 20a13 13 0 0 1 20 0" fill="none" stroke="#e8b64a" stroke-width="3" stroke-linecap="round"/></svg>
+            <h2 class="pp-mode-title">Online</h2>
+            <p class="pp-mode-text">Play a friend with a code, or a quick match. Your hand stays yours.</p>
+            <div class="pp-seg" role="group" aria-label="Play to">
+              <button class="seg-btn tgt" type="button" data-target="0">To 50</button>
+              <button class="seg-btn tgt" type="button" data-target="1">To 100</button>
+              <button class="seg-btn tgt" type="button" data-target="2">To 150</button>
+            </div>
+            <button id="btn-online" class="pp-btn primary" type="button">Play online</button>
+          </article>
+        </div>
+        <p id="record" class="pp-start-foot"></p>
+      </div>
+    </section>
+
+    <div id="pass" class="pp-overlay hidden">
+      <div class="pp-panel" role="dialog" aria-labelledby="pass-name">
+        <div class="pp-head">
+          <svg class="pp-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#i-cards"/></svg>
+          <div class="pp-eyebrow">Pass the device</div>
+          <h1 id="pass-name" class="pp-title">Player 1</h1>
+        </div>
+        <p id="pass-text" class="pp-text"></p>
+        <div class="pp-actions">
+          <button id="pass-ready" class="pp-btn primary" type="button">I'm ready</button>
+          <button id="pass-menu" class="pp-btn" type="button">Main menu</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="overlay" class="pp-overlay hidden">
+      <div class="pp-panel" role="dialog" aria-labelledby="ov-name">
+        <div class="pp-head">
+          <svg class="pp-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#i-cards"/></svg>
+          <div id="ov-title" class="pp-eyebrow"></div>
+          <h1 id="ov-name" class="pp-title">Gin Rummy</h1>
+        </div>
+        <p id="ov-text" class="pp-text"></p>
+        <div id="actions" class="pp-actions">
+          <button id="ov-primary" class="pp-btn primary" type="button">Resume</button>
+          <button id="ov-secondary" class="pp-btn" type="button">Main menu</button>
+        </div>
       </div>
     </div>
   </main>
 
-  <!-- Percorsi SEMPRE relativi: il gioco viene pubblicato in /<nome-repo>/play/ -->
-  <script>window.PP_INFO = {"howToPlay": "Draw from the stock or the discard pile, then tap a card to discard it. Make sets and runs to reduce your deadwood. When your deadwood is 10 or less, press Knock and choose your discard to end the hand; with zero deadwood you go Gin.", "controls": [{"input": "Tap stock or discard", "action": "Draw a card"}, {"input": "Tap a card in hand", "action": "Discard it"}, {"input": "Knock button / K", "action": "Knock with the next discard"}, {"input": "S / D", "action": "Draw from stock or discard pile"}, {"input": "Esc / P", "action": "Pause"}], "tips": ["Get rid of high cards early: a King in deadwood costs ten points.", "Taking the discard tells the CPU what you are collecting.", "Knocking early is often better than waiting for Gin.", "Watch which cards the CPU picks up to guess its melds."]};</script>
-  <script src="kit.js"></script>
-  <script src="art.js"></script>
+  <script src="multiplayer/firebase-config.js"></script>
+  <script src="multiplayer/pewplay-mp.js"></script>
+  <script src="multiplayer/pewplay-lobby.js"></script>
   <script src="cards.js"></script>
   <script src="game.js"></script>
 </body>
