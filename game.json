@@ -3,7 +3,7 @@
   "title": "Gin Rummy",
   "description": "Form sets and runs, keep your deadwood low and knock first — or go Gin for the bonus. Gin Rummy vs computer, friend or online, free in your browser.",
   "about": "Gin Rummy is the classic two-player card game, played on a green felt table. Each player holds ten cards. On your turn you draw one card, either the unknown top of the stock or the face-up card on the discard pile, and then discard one.\n\nThe aim is to arrange your hand into melds: sets of three or four cards of the same rank, and runs of three or more cards in sequence in the same suit, with aces low. Cards that are not in a meld are deadwood, counted at face value with picture cards worth ten. Your hand is sorted automatically, melds are underlined in gold, and your deadwood count is always shown.\n\nWhen your deadwood is ten or less you can knock to end the hand; the defender then lays off any cards that fit your melds. With no deadwood at all you go Gin for a 25-point bonus and no laying off. Watch out: if the defender ends with the same deadwood or less, you are undercut and they score the difference plus 25. Play to 50, 100 or 150 points against the computer at Easy, Normal or Sharp level, pass the device to a friend with hands hidden between turns, or play online with a code or a quick match.",
-  "howToPlay": "Draw from the stock or the discard pile, then tap a card to discard it. Make sets and runs to reduce your deadwood, shown under the table. When your deadwood is 10 or less, press Knock and choose your discard to end the hand; with zero deadwood you go Gin. The card you just picked up from the discard pile cannot be discarded straight back. With two players on one device, pass it when the screen asks so hands stay hidden; online, share a code or use quick match.",
+  "howToPlay": "Draw from the stock or the discard pile, then tap a card to discard it. Make sets and runs to reduce your deadwood, counted in the dashed box on the table and under the mode panel top-left; the big scoreboard top-centre shows both scores, the hand number and whose turn it is. When your deadwood is 10 or less, press Knock and choose your discard to end the hand; with zero deadwood you go Gin. The card you just picked up from the discard pile cannot be discarded straight back. With two players on one device, pass it when the screen asks so hands stay hidden; online, share a code or use quick match, and the mini ping sits bottom-left. The red button top-right toggles fullscreen (also in the menu); Esc leaves fullscreen first, then pauses.",
   "controls": [
     {
       "input": "Tap stock or discard pile",
@@ -27,7 +27,11 @@
     },
     {
       "input": "Esc / P",
-      "action": "Pause"
+      "action": "Pause (Esc leaves fullscreen first)"
+    },
+    {
+      "input": "Red button top-right",
+      "action": "Fullscreen on or off"
     }
   ],
   "tips": [
