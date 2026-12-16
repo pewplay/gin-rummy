@@ -9,7 +9,10 @@
    a hand with two cards left in the stock is drawn, the dealer
    alternates and the non-dealer plays first, and the card just
    picked up from the discard pile cannot be discarded straight back.
-   Shell rebuilt on the common PewPlay UI: vs Computer, 2 players on
+   Zero-bar shell in the card-room colours (felt, walnut, cream, gold):
+   mode top-left, big scoreboard top-centre, red fullscreen + pause/sound
+   top-right also in the menu, mini ping bottom-left online only (a tiny
+   ping/pong probe over the same room channel). vs Computer, 2 players on
    one device (pass-the-device, hands hidden) and Online (common
    lobby, host arbitrates). Gin Rummy is turn-based, so there is no
    pewplay-net.js / latency rule 4a and no lag-test: the host holds
@@ -173,7 +176,13 @@
 
   /* ---------- DOM ---------- */
   function $(id) { return document.getElementById(id); }
-  var startEl = $('start'), stageEl = $('stage'), hudEl = $('hud');
+  var startEl = $('start'), stageEl = $('stage');
+  var hudModeEl = $('hud-mode'), hudModeName = $('hud-mode-name'), hudModeSub = $('hud-mode-sub');
+  var scoreEl = $('scoreboard'), pingEl = $('ping'), pingMs = $('ping-ms');
+  var sbNameL = $('sb-name-l'), sbNameR = $('sb-name-r');
+  var sbScoreL = $('sb-score-l'), sbScoreR = $('sb-score-r');
+  var sbSideL = $('sb-side-l'), sbSideR = $('sb-side-r');
+  var btnPause = $('btn-pause'), btnFs = $('btn-fullscreen');
   var overlayEl = $('overlay'), passEl = $('pass');
   var resultEl = $('result'), hintEl = $('hint'), recordEl = $('record');
   var hudTurn = $('hud-turn'), hudScore = $('hud-score'), hudDead = $('hud-dead');
@@ -190,6 +199,29 @@
   var stateSeq = 0, appliedSeq = 0, localLock = false;
   var againMe = false, againPeer = false;
   var lastPeerSeen = 0, lastPeerBeat = 0, beatTimer = 0, waitingShown = false, hiddenSince = 0;
+  var netRtt = null;   // mini ping readout, online only
+  function syncChrome() {
+    hudModeEl.classList.toggle('hidden', !playing);
+    scoreEl.classList.toggle('hidden', !playing);
+    btnPause.classList.toggle('hidden', !playing);
+    var ping = playing && mode === 'online' && netRtt != null;
+    pingEl.classList.toggle('hidden', !ping);
+    if (ping) {
+      var ms = Math.round(netRtt);
+      pingMs.textContent = ms + ' ms';
+      pingEl.className = ms <= 150 ? '' : ms <= 400 ? 'warn' : 'bad';
+    }
+  }
+  function sendProbe(k, t) {
+    if (!room) return;
+    var m = { k: k, t: t };
+    try {
+      if (!room.sendDirect(m, { reliable: true })) {
+        var pr = room.send(k, m);
+        if (pr && pr.catch) pr.catch(function () {});
+      }
+    } catch (e) { /* ping is best-effort */ }
+  }
   var timers = [];
   function after(sec, fn) { timers.push({ t: sec, fn: fn }); }
 
@@ -580,12 +612,21 @@
     handLabel.textContent = passOpen ? '' :
       MARKS[v.viewer] + ' ' + n[v.viewer] + ' · ' + v.counts[v.viewer] + ' cards · ' +
       v.scores[v.viewer] + ' points' + (v.dealer === v.viewer ? ' · dealer' : '');
-    /* HUD, knock button, hint */
+    /* HUD: mode top-left, big scoreboard top-centre, knock button, hint */
+    hudModeName.textContent = mode === 'cpu' ? 'vs Computer' : mode === 'duo' ? '2 players' : 'Online';
+    hudModeSub.textContent = (mode === 'cpu' ? LEVELS[level] + ' · ' : '') +
+      'first to ' + v.target;
+    hudDead.textContent = 'Deadwood ' + dw + (dw <= 10 ? ' · knock ready' : '');
+    sbNameL.textContent = MARKS[0] + ' ' + n[0];
+    sbNameR.textContent = MARKS[1] + ' ' + n[1];
+    sbScoreL.textContent = v.scores[0];
+    sbScoreR.textContent = v.scores[1];
+    sbSideL.classList.toggle('turn', !ended && v.turn === 0);
+    sbSideR.classList.toggle('turn', !ended && v.turn === 1);
     hudTurn.textContent = ended ? (v.matchOver ? 'Game over' : 'Hand over')
       : MARKS[v.turn] + ' ' + n[v.turn] + (turn ? ' — your turn' : ' to play');
-    hudScore.textContent = 'Hand ' + (v.roundNo + 1) + ' · ' +
-      n[0] + ' ' + v.scores[0] + ' · ' + n[1] + ' ' + v.scores[1] + ' · first to ' + v.target;
-    hudDead.textContent = 'Deadwood ' + dw;
+    hudScore.textContent = 'Hand ' + (v.roundNo + 1) + ' · first to ' + v.target;
+    syncChrome();
     var canKnock = turn && v.phase === 'discard' && dw <= 10;
     knockBtn.classList.toggle('hidden', !(turn && v.phase === 'discard'));
     knockBtn.disabled = !canKnock && !knockMode;
@@ -663,6 +704,7 @@
   });
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
+      if (e.key === 'Escape' && fsElement()) return; // Esc leaves fullscreen, no pause
       if (panelOpen && paused) { hidePanel(); e.preventDefault(); return; }
       if (playing && !panelOpen && !passOpen) { pauseGame(); e.preventDefault(); }
       return;
@@ -827,12 +869,12 @@
     playing = true; paused = false; counted = false; passOpen = false; knockMode = false;
     localLock = false;
     againMe = false; againPeer = false; timers = [];
-    stateSeq = 0; appliedSeq = 0; G = null; waitingShown = false;
+    stateSeq = 0; appliedSeq = 0; G = null; waitingShown = false; netRtt = null;
     sessionDealer = 1;                    // host plays first in game one
     lastPeerSeen = performance.now(); lastPeerBeat = 0; beatTimer = 0;
     store('played', (store('played') || 0) + 1);
     startEl.classList.add('hidden'); passEl.classList.add('hidden');
-    stageEl.classList.remove('hidden'); hudEl.classList.remove('hidden');
+    stageEl.classList.remove('hidden'); syncChrome();
     hidePanel();
     if (r.isHost) {
       resetMatch(sessionDealer);
@@ -848,6 +890,11 @@
       lastPeerSeen = performance.now();
       var d = m.d || m;
       if (!d.k && m.type) d = { k: m.type, src: d.src, card: d.card, knock: d.knock };
+      if (d.k === 'ping') { sendProbe('pong', d.t); return; }
+      if (d.k === 'pong') {
+        if (d.t) { var rtt = performance.now() - d.t; netRtt = netRtt == null ? rtt : netRtt + (rtt - netRtt) * 0.4; syncChrome(); }
+        return;
+      }
       hostReceive(d);
     }
     r.on('event', onMsg);
@@ -859,6 +906,7 @@
         }
       });
     });
+    sendProbe('ping', performance.now());
     r.on('player-left', function () { leftAlone('Your rival left the game.'); });
     r.on('closed', function (ev) { if (ev && ev.reason !== 'left') leftAlone('The game was closed.'); });
   }
@@ -879,7 +927,7 @@
     viewer = m === 'duo' ? 1 - sessionDealer : 0;
     store('played', (store('played') || 0) + 1);
     startEl.classList.add('hidden'); passEl.classList.add('hidden');
-    stageEl.classList.remove('hidden'); hudEl.classList.remove('hidden');
+    stageEl.classList.remove('hidden'); syncChrome();
     hidePanel();
     resetMatch(sessionDealer);
     render();
@@ -892,7 +940,7 @@
     leaveOnline();
     playing = false; paused = false; passOpen = false; knockMode = false; timers = [];
     hidePanel(); passEl.classList.add('hidden');
-    stageEl.classList.add('hidden'); hudEl.classList.add('hidden');
+    stageEl.classList.add('hidden'); syncChrome();
     startEl.classList.remove('hidden');
     updateRecord();
   }
@@ -904,7 +952,10 @@
         'Resume', hidePanel, 'Leave game', openMenu);
     } else {
       paused = true;
-      showPanel('Paused', 'Gin Rummy', hudScore.textContent + ' · Deadwood ' + viewerDw(v) + '.',
+      showPanel('Paused', 'Gin Rummy',
+        'Hand ' + (v.roundNo + 1) + ' · ' + names()[0] + ' ' + v.scores[0] + ' · ' +
+        names()[1] + ' ' + v.scores[1] + ' · first to ' + v.target +
+        ' · Deadwood ' + viewerDw(v) + '.',
         'Resume', hidePanel, 'Main menu', openMenu);
     }
   }
@@ -949,7 +1000,32 @@
     e.currentTarget.blur(); muted = !muted; store('muted', muted); syncSound();
     if (!muted) sClick();
   });
-  syncSound(); updateRecord();
+  /* fullscreen: red button inside the game, also in the menu.
+     iPhone Safari has no element fullscreen: the button stays hidden.
+     If the request is refused (iframe without allowfullscreen) it hides. */
+  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function fsSupported() {
+    var el = document.documentElement;
+    return !!((document.fullscreenEnabled || document.webkitFullscreenEnabled) &&
+              (el.requestFullscreen || el.webkitRequestFullscreen));
+  }
+  function syncFs() { btnFs.setAttribute('aria-label', fsElement() ? 'Exit fullscreen' : 'Enter fullscreen'); }
+  if (!fsSupported()) btnFs.classList.add('hidden');
+  document.addEventListener('fullscreenchange', syncFs);
+  document.addEventListener('webkitfullscreenchange', syncFs);
+  btnFs.addEventListener('click', function (e) {
+    e.currentTarget.blur(); sClick();
+    try {
+      var pr;
+      if (fsElement()) pr = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen();
+      else {
+        var el = document.documentElement;
+        pr = el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen();
+      }
+      if (pr && pr.catch) pr.catch(function () { btnFs.classList.add('hidden'); });
+    } catch (err) { btnFs.classList.add('hidden'); }
+  });
+  syncSound(); updateRecord(); syncChrome();
   window.addEventListener('resize', function () { if (playing) render(); });
 
   document.addEventListener('visibilitychange', function () {
@@ -973,7 +1049,7 @@
     }
     if (mode === 'online' && room && playing) {
       beatTimer -= dt;
-      if (beatTimer <= 0) { beatTimer = 2; try { room.setMine({ t: Date.now() }); } catch (e) {} }
+      if (beatTimer <= 0) { beatTimer = 2; try { room.setMine({ t: Date.now() }); } catch (e) {} sendProbe('ping', performance.now()); }
       var v = view();
       var silent = (now - lastPeerSeen) / 1000;
       if (silent > 30 && v && v.phase !== 'end') { leftAlone('Your rival lost the connection or closed the game.'); lastPeerSeen = now; }
