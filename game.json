@@ -1,9 +1,10 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Gin Rummy",
-  "description": "Form sets and runs, keep your deadwood low and knock first — or go Gin for the bonus. Gin Rummy vs computer, friend or online, free in your browser.",
+  "seoTitle": "Gin Rummy: Free 2 Player Card Game Online",
+  "description": "Gin Rummy free online: build sets and runs, keep deadwood low, then knock or go Gin against the computer, a friend or an online rival.",
   "about": "Gin Rummy is the classic two-player card game, played on a green felt table. Each player holds ten cards. On your turn you draw one card, either the unknown top of the stock or the face-up card on the discard pile, and then discard one.\n\nThe aim is to arrange your hand into melds: sets of three or four cards of the same rank, and runs of three or more cards in sequence in the same suit, with aces low. Cards that are not in a meld are deadwood, counted at face value with picture cards worth ten. Your hand is sorted automatically, melds are underlined in gold, and your deadwood count is always shown.\n\nWhen your deadwood is ten or less you can knock to end the hand; the defender then lays off any cards that fit your melds. With no deadwood at all you go Gin for a 25-point bonus and no laying off. Watch out: if the defender ends with the same deadwood or less, you are undercut and they score the difference plus 25. Play to 50, 100 or 150 points against the computer at Easy, Normal or Sharp level, pass the device to a friend with hands hidden between turns, or play online with a code or a quick match.",
-  "howToPlay": "Draw from the stock or the discard pile, then tap a card to discard it. Make sets and runs to reduce your deadwood, counted in the dashed box on the table and under the mode panel top-left; the big scoreboard top-centre shows both scores, the hand number and whose turn it is. When your deadwood is 10 or less, press Knock and choose your discard to end the hand; with zero deadwood you go Gin. The card you just picked up from the discard pile cannot be discarded straight back. With two players on one device, pass it when the screen asks so hands stay hidden; online, share a code or use quick match, and the mini ping sits bottom-left. The red button top-right toggles fullscreen (also in the menu); Esc leaves fullscreen first, then pauses.",
+  "howToPlay": "Gin Rummy is a two-player card game where you arrange ten cards into melds and keep deadwood low. Draw from the stock or discard pile, then discard one card; a card just taken from the discards cannot go straight back. Melds are sets of three or four of a rank, or runs of three or more in one suit, with aces low. Deadwood counts at face value, and picture cards are worth ten.\n\nWith deadwood of 10 or less, press Knock and discard to end the hand; the defender then lays off onto your melds. Zero deadwood is Gin, earning a 25-point bonus with no laying off. A defender with equal or lower deadwood undercuts you, scoring the difference plus 25. Play to 50, 100 or 150 points against the computer, a friend or online.",
   "controls": [
     {
       "input": "Tap stock or discard pile",
@@ -41,6 +42,14 @@
     "Watch which cards the CPU picks up to guess its melds."
   ],
   "faq": [
+    {
+      "question": "How do you play Gin Rummy?",
+      "answer": "Each player holds ten cards and takes turns drawing one and discarding one. Build sets and same-suit runs, then knock when your unmatched cards total ten or less, or go Gin with none left."
+    },
+    {
+      "question": "How many cards do you get in Gin Rummy?",
+      "answer": "Each player holds ten cards. On your turn you briefly add an eleventh by drawing from the stock or discard pile, then return to ten by discarding one."
+    },
     {
       "question": "Is Gin Rummy free to play?",
       "answer": "Yes. Gin Rummy is free and runs in your browser, with no download or account."
